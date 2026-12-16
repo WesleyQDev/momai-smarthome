@@ -602,11 +602,25 @@ async function runTests() {
 
   // Test 21: manifest and runtime tool catalogs stay identical
   const manifestTools = require('./manifest.json').tools || []
-  const normalizeTool = (tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters })
+  const canonicalJson = (value) => {
+    if (value === null || typeof value !== 'object') return JSON.stringify(value)
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+    const keys = Object.keys(value).filter((key) => value[key] !== undefined).sort()
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
+  }
+  const normalizeTool = (tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parameters: tool.parameters,
+    permission: tool.permission,
+    uiOnly: tool.uiOnly === true
+  })
   assert(
     'catálogo de ferramentas do manifesto é idêntico ao do runtime',
-    JSON.stringify(manifestTools.map(normalizeTool)) === JSON.stringify(runtime.tools.map(normalizeTool))
+    canonicalJson(manifestTools.map(normalizeTool)) === canonicalJson(runtime.tools.map(normalizeTool))
   )
+  assert('catálogo declara as 25 ferramentas (9 públicas + 16 internas)', runtime.tools.length === 25 && manifestTools.length === 25)
+  assert('16 ferramentas internas uiOnly com nomes snake_case válidos', runtime.tools.filter((t) => t.uiOnly === true).length === 16 && runtime.tools.every((t) => /^[a-z][a-z0-9_]{1,63}$/.test(t.name)))
 
   // Test 22: ambiguous device names return candidates instead of acting
   MomAIHomeConnector.isConnected = true
@@ -882,11 +896,11 @@ async function runTests() {
       connected: false,
       turnOn: async () => ({ success: true })
     })
-    const directRes = await runtime.executeTool('turnOnDevice', { deviceId: 'light.luz_neco' }, mockMomai)
+    const directRes = await runtime.executeTool('turn_on_device', { deviceId: 'light.luz_neco' }, mockMomai)
     MomAIHomeConnector.ensureConnected = prevEnsure
     MomAIHomeConnector.devices.providers.clear()
     assert(
-      'Test 10.6: turnOnDevice pula preflight ensureConnected quando provider HA já tem url e token',
+      'Test 10.6: turn_on_device pula preflight ensureConnected quando provider HA já tem url e token',
       directRes && directRes.ok === true && preflightCalled === 0
     )
   } finally {

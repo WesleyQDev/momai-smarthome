@@ -33,7 +33,17 @@
         "iluminação",
         "tv",
         "ar condicionado"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Casa — Status",
+          "description": "Resumo dos dispositivos com contagem"
+        },
+        "quick-toggles": {
+          "name": "Casa — Toggles rápidos",
+          "description": "Ligue e desligue dispositivos selecionados"
+        }
+      }
     },
     "en-US": {
       "name": "MomAI Smart Home",
@@ -47,7 +57,17 @@
         "lighting",
         "tv",
         "air conditioning"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Home — Status",
+          "description": "Device summary with count"
+        },
+        "quick-toggles": {
+          "name": "Home — Quick toggles",
+          "description": "Turn selected devices on and off"
+        }
+      }
     },
     "es": {
       "name": "MomAI Smart Home",
@@ -61,7 +81,17 @@
         "iluminación",
         "tv",
         "aire acondicionado"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Casa — Estado",
+          "description": "Resumen de dispositivos con conteo"
+        },
+        "quick-toggles": {
+          "name": "Casa — Alternadores rápidos",
+          "description": "Enciende y apaga los dispositivos seleccionados"
+        }
+      }
     },
     "de": {
       "name": "MomAI Smart Home",
@@ -75,7 +105,17 @@
         "beleuchtung",
         "tv",
         "klimaanlage"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Haus — Status",
+          "description": "Geräteübersicht mit Anzahl"
+        },
+        "quick-toggles": {
+          "name": "Haus — Schnellschalter",
+          "description": "Ausgewählte Geräte ein- und ausschalten"
+        }
+      }
     },
     "fr": {
       "name": "MomAI Smart Home",
@@ -89,7 +129,17 @@
         "éclairage",
         "tv",
         "climatisation"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Maison — Statut",
+          "description": "Résumé des appareils avec comptage"
+        },
+        "quick-toggles": {
+          "name": "Maison — Interrupteurs rapides",
+          "description": "Allumez et étez les appareils sélectionnés"
+        }
+      }
     },
     "it": {
       "name": "MomAI Smart Home",
@@ -103,7 +153,17 @@
         "illuminazione",
         "tv",
         "climatizzazione"
-      ]
+      ],
+      "widgets": {
+        "status": {
+          "name": "Casa — Stato",
+          "description": "Riepilogo dei dispositivi con conteggio"
+        },
+        "quick-toggles": {
+          "name": "Casa — Interruttori rapidi",
+          "description": "Accendi e spegni i dispositivi selezionati"
+        }
+      }
     }
   },
   "is_official": true,
@@ -291,12 +351,13 @@
             "description": "Temperatura da cor em Kelvin (ex: 2700 para luz quente, 6500 para luz fria)"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "set_light_color",
       "label": "Ajustar Luz / Cor",
-      "description": "Mude a cor, brilho ou temperatura de cor de uma lâmpada ou fita LED inteligente.",
+      "description": "Mude a cor, brilho ou temperatura de cor de uma lâmpada ou fita LED inteligente. Informe ao menos um parâmetro além de device_name: color, brightness ou color_temp.",
       "parameters": {
         "type": "object",
         "required": [
@@ -305,27 +366,28 @@
         "properties": {
           "device_name": {
             "type": "string",
-            "description": "Nome da lâmpada ou grupo de luzes"
+            "description": "Nome da lâmpada ou grupo de luzes (obrigatório; informe também ao menos um entre color, brightness ou color_temp)"
           },
           "color": {
             "type": "string",
-            "description": "Nome da cor (ex: \"vermelho\", \"azul\", \"verde\", \"amarelo\", \"roxo\", \"rosa\", \"laranja\", \"branco\", \"quente\", \"frio\") ou formato HEX"
+            "description": "Nome da cor (ex: \"vermelho\", \"azul\", \"verde\", \"amarelo\", \"roxo\", \"rosa\", \"laranja\", \"branco\", \"quente\", \"frio\") ou formato HEX (opcional; ao menos um entre color, brightness ou color_temp é obrigatório)"
           },
           "brightness": {
             "type": "number",
-            "description": "Brilho da lâmpada de 0 a 100%"
+            "description": "Brilho da lâmpada de 0 a 100% (opcional; ao menos um entre color, brightness ou color_temp é obrigatório)"
           },
           "color_temp": {
             "type": "number",
-            "description": "Temperatura da cor em Kelvin (ex: 2700K a 6500K)"
+            "description": "Temperatura da cor em Kelvin (ex: 2700K a 6500K) (opcional; ao menos um entre color, brightness ou color_temp é obrigatório)"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "control_tv_remote",
       "label": "Controle de TV / Mídia",
-      "description": "Controle de TV e reprodutores de mídia: comandos de controle remoto (power, volume, mute, canais, navegação), alternância de entrada/fonte (HDMI 1, Netflix) e reprodução.",
+      "description": "Controle de TV e reprodutores de mídia: comandos de controle remoto (power, volume, mute, canais, navegação), alternância de entrada/fonte (HDMI 1, Netflix) e reprodução. Informe ao menos um parâmetro além de device_name: command ou action.",
       "parameters": {
         "type": "object",
         "required": [
@@ -334,11 +396,11 @@
         "properties": {
           "device_name": {
             "type": "string",
-            "description": "Nome da TV ou Media Player"
+            "description": "Nome da TV ou Media Player (obrigatório; informe também command ou action)"
           },
           "command": {
             "type": "string",
-            "description": "Botão do controle remoto: power, volume_up, volume_down, mute, channel_up, channel_down, play, pause, home, back, up, down, left, right, select"
+            "description": "Botão do controle remoto: power, volume_up, volume_down, mute, channel_up, channel_down, play, pause, home, back, up, down, left, right, select (opcional; ao menos um entre command ou action é obrigatório)"
           },
           "action": {
             "type": "string",
@@ -355,19 +417,20 @@
               "source",
               "volume"
             ],
-            "description": "Ação de mídia"
+            "description": "Ação de mídia (opcional; ao menos um entre command ou action é obrigatório)"
           },
           "value": {
             "type": "string",
             "description": "Valor para ação (ex: nível do volume de 0 a 100, ou nome da entrada/fonte como \"HDMI 1\", \"Netflix\")"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "control_climate",
       "label": "Controlar Ar Condicionado / Clima",
-      "description": "Ajuste a temperatura alvo e o modo de operação do ar condicionado ou termostato.",
+      "description": "Ajuste a temperatura alvo e o modo de operação do ar condicionado ou termostato. Informe ao menos um parâmetro além de device_name: temperature ou hvac_mode.",
       "parameters": {
         "type": "object",
         "required": [
@@ -376,11 +439,11 @@
         "properties": {
           "device_name": {
             "type": "string",
-            "description": "Nome do ar condicionado ou termostato"
+            "description": "Nome do ar condicionado ou termostato (obrigatório; informe também temperature ou hvac_mode)"
           },
           "temperature": {
             "type": "number",
-            "description": "Temperatura desejada em graus Celsius"
+            "description": "Temperatura desejada em graus Celsius (opcional; ao menos um entre temperature ou hvac_mode é obrigatório)"
           },
           "hvac_mode": {
             "type": "string",
@@ -391,10 +454,11 @@
               "auto",
               "off"
             ],
-            "description": "Modo do ar condicionado: cool (frio), heat (quente), fan_only (ventilação), auto (automático), off (desligado)"
+            "description": "Modo do ar condicionado: cool (frio), heat (quente), fan_only (ventilação), auto (automático), off (desligado) (opcional; ao menos um entre temperature ou hvac_mode é obrigatório)"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "call_ha_service",
@@ -420,6 +484,32 @@
             "description": "Dados adicionais em JSON para o serviço (ex: { entity_id: \"light.sala\", rgb_color: [255,0,0] })"
           }
         }
+      },
+      "permission": {
+        "policy": "allow",
+        "rules": [
+          {
+            "id": "deny_shell_command",
+            "field": "domain",
+            "pattern": "^\\s*shell_command\\s*$",
+            "policy": "deny",
+            "reason": "O domínio shell_command não é permitido."
+          },
+          {
+            "id": "ask_lock",
+            "field": "domain",
+            "pattern": "^\\s*lock\\s*$",
+            "policy": "ask",
+            "reason": "Comandos em fechaduras exigem confirmação do usuário."
+          },
+          {
+            "id": "ask_alarm_control_panel",
+            "field": "domain",
+            "pattern": "^\\s*alarm_control_panel\\s*$",
+            "policy": "ask",
+            "reason": "Comandos no alarme exigem confirmação do usuário."
+          }
+        ]
       }
     },
     {
@@ -438,7 +528,8 @@
             "description": "Filtrar por uma conexão específica do Home Assistant (opcional)"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "query_device",
@@ -455,7 +546,8 @@
             "description": "Nome do dispositivo"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "open_device_control",
@@ -472,7 +564,8 @@
             "description": "Nome do dispositivo cujo controle deve ser exibido (ex: \"televisão\", \"luz da sala\", \"ar condicionado\")"
           }
         }
-      }
+      },
+      "permission": "allow"
     },
     {
       "name": "close_device_control",
@@ -491,7 +584,335 @@
             "description": "Se true, fecha todos os controles abertos."
           }
         }
-      }
+      },
+      "permission": "allow"
+    },
+    {
+      "name": "connect_to_home_assistant",
+      "label": "Conectar ao Home Assistant",
+      "description": "Comando interno da interface: conecta ao Home Assistant com URL, token e nome.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "url",
+          "token"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "URL do servidor Home Assistant"
+          },
+          "token": {
+            "type": "string",
+            "description": "Token de acesso de longa duração"
+          },
+          "name": {
+            "type": "string",
+            "description": "Nome de exibição da conexão"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_devices",
+      "label": "Obter Dispositivos",
+      "description": "Comando interno da interface: lista os dispositivos disponíveis.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "Filtrar por uma conexão específica"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "sync_devices",
+      "label": "Sincronizar Dispositivos",
+      "description": "Comando interno da interface: sincroniza e retorna os dispositivos.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "Filtrar por uma conexão específica"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_device_state",
+      "label": "Obter Estado do Dispositivo",
+      "description": "Comando interno da interface: consulta o estado de um dispositivo específico.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "ID do dispositivo"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "turn_on_device",
+      "label": "Ligar Dispositivo",
+      "description": "Comando interno da interface: liga um dispositivo.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "ID do dispositivo"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          },
+          "params": {
+            "type": "object",
+            "description": "Parâmetros extras (ex: brightness, color, color_temp)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "turn_off_device",
+      "label": "Desligar Dispositivo",
+      "description": "Comando interno da interface: desliga um dispositivo.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "ID do dispositivo"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          },
+          "params": {
+            "type": "object",
+            "description": "Parâmetros extras do comando"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "toggle_device",
+      "label": "Alternar Dispositivo",
+      "description": "Comando interno da interface: alterna o estado (liga/desliga) de um dispositivo.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "ID do dispositivo"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "set_climate",
+      "label": "Ajustar Clima",
+      "description": "Comando interno da interface: ajusta temperatura e/ou modo de climatização.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "ID do dispositivo"
+          },
+          "temperature": {
+            "type": "number",
+            "description": "Temperatura desejada em Celsius"
+          },
+          "hvacMode": {
+            "type": "string",
+            "enum": [
+              "cool",
+              "heat",
+              "fan_only",
+              "auto",
+              "off"
+            ],
+            "description": "Modo de operação do clima"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "list_connections",
+      "label": "Listar Conexões",
+      "description": "Comando interno da interface: lista as conexões configuradas.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_status",
+      "label": "Obter Status",
+      "description": "Comando interno da interface: retorna o status da conexão e dos providers.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_last_connection",
+      "label": "Obter Última Conexão",
+      "description": "Comando interno da interface: retorna a última conexão salva para o formulário.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "disconnect_all",
+      "label": "Desconectar Todos",
+      "description": "Comando interno da interface: desconecta todas as conexões e desativa a reconexão automática.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "remove_connection",
+      "label": "Remover Conexão",
+      "description": "Comando interno da interface: remove uma conexão salva.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "connectionId"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "ID da conexão"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "call_service",
+      "label": "Executar Serviço",
+      "description": "Comando interno da interface: executa um serviço do Home Assistant.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "domain",
+          "service"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Domínio do serviço"
+          },
+          "service": {
+            "type": "string",
+            "description": "Nome do serviço"
+          },
+          "data": {
+            "type": "object",
+            "description": "Dados adicionais do serviço"
+          },
+          "providerType": {
+            "type": "string",
+            "description": "Tipo do provider (ex: homeassistant)"
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "get_actions",
+      "label": "Obter Ações",
+      "description": "Comando interno da interface: retorna as ações de automação salvas.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "permission": "allow",
+      "uiOnly": true
+    },
+    {
+      "name": "set_actions",
+      "label": "Salvar Ações",
+      "description": "Comando interno da interface: salva as ações de automação configuradas.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "actions"
+        ],
+        "properties": {
+          "actions": {
+            "type": "array",
+            "description": "Lista de ações ({ id?, target, tool, args?, when? })",
+            "items": {
+              "type": "object",
+              "description": "Ação configurada"
+            }
+          }
+        }
+      },
+      "permission": "allow",
+      "uiOnly": true
     }
   ],
   "theme": {
@@ -504,7 +925,8 @@
       "momai.storage: smarthome_connections (credenciais do Home Assistant; criptografadas pela extensão)",
       "momai.storage: smarthome_last_credentials (credencial transitória da última conexão, limpa ao desconectar)",
       "momai.storage: smarthome_encryption_key (chave local usada para criptografar as credenciais)",
-      "momai.storage: actions-state_changed (ações configuradas para automações)"
+      "momai.storage: actions-state_changed (ações configuradas para automações)",
+      "momai.storage: smarthome_legacy_imported (marcador da importação única do arquivo legado last_credentials.json)"
     ],
     "collections": [
       {
