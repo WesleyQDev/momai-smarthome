@@ -5,4 +5,5 @@ data/
 .DS_Store
 Thumbs.db
 *.zip
+*.zip.sha256
 last_credentials.json

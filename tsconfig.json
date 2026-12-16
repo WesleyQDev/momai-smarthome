@@ -17,7 +17,6 @@
     "src/actions.ts",
     "src/auth/*.ts",
     "src/config/*.ts",
-    "src/database/*.ts",
     "src/integrations/**/*.ts",
     "runtime.ts",
     "test-runner.ts",
