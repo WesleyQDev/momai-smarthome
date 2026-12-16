@@ -46,6 +46,22 @@ function createIpcSmarthomeStorage({ send, onResponse, storageDir, timeoutMs = 3
     })
   }
 
+  // Reject and clear every in-flight request. Called by the runtime on
+  // shutdown/disconnect so callers do not hang until the timeout.
+  function abortAll(reason) {
+    const entries = Array.from(pending.values())
+    pending.clear()
+    const err =
+      reason instanceof Error
+        ? reason
+        : codedError('storage_aborted', reason ? String(reason) : 'storage IPC aborted')
+    for (const entry of entries) {
+      clearTimeout(entry.timer)
+      entry.reject(err)
+    }
+    return entries.length
+  }
+
   function area(prefix, methods) {
     return Object.fromEntries(methods.map((name) => [name, (...args) => call(prefix + '.' + name, args)]))
   }
@@ -67,7 +83,8 @@ function createIpcSmarthomeStorage({ send, onResponse, storageDir, timeoutMs = 3
       migrate: storageMethods.migrate
     },
     collections: area('collections', ['insert', 'list', 'count', 'search', 'remove', 'clear', 'upsert', 'upsertMany']),
-    sessionFiles: area('sessionFiles', ['write', 'read', 'list', 'remove'])
+    sessionFiles: area('sessionFiles', ['write', 'read', 'list', 'remove']),
+    abortAll
   }
 }
 
