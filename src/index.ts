@@ -9,6 +9,7 @@ const TokenManager = require('./auth/tokenManager.ts');
 const { resolveBridge } = require('./sdk-backend.ts');
 const HomeAssistantAuth = require('./auth/haAuth.ts');
 const DeviceManager = require('./integrations/deviceManager.ts');
+const { normalizeBaseUrl } = require('./config/constants.ts');
 
 class MomAIHomeConnector extends EventEmitter {
   tokenManager: any = null
@@ -18,6 +19,8 @@ class MomAIHomeConnector extends EventEmitter {
   connections: any[] = []
   lastCredentials: any = null
   _mutex: Promise<any> = Promise.resolve()
+  _ensureConnectedPromise: Promise<any> | null = null
+  _ensureConnectedPromiseKey: any = null
   _attachedBridge: any = null
 
   constructor(options: any = {}) {
@@ -73,11 +76,22 @@ class MomAIHomeConnector extends EventEmitter {
   async init(momai) {
     this._tokens(momai);
     const conns = await this.tokenManager.listConnections();
+    const seenProviderTypes = new Set();
 
     for (const conn of conns) {
       try {
         const full = await this.tokenManager.getConnection(conn.id);
         if (!full || !full.config) continue;
+
+        // Invariante de conexão única: excedentes do mesmo provider são
+        // ignorados e logados em vez de sobrescreverem o provider ativo.
+        if (seenProviderTypes.has(full.providerType)) {
+          this._warn(
+            `[MomAIHomeConnector] Conexão excedente ignorada (conexão única por provider): ${conn.id} (${full.providerType})`
+          );
+          continue;
+        }
+        seenProviderTypes.add(full.providerType);
 
         if (!this.connections.some((c) => c.id === full.id)) {
           this.connections.push({ id: full.id, type: full.providerType, name: full.name, email: full.email });
@@ -113,20 +127,23 @@ class MomAIHomeConnector extends EventEmitter {
   async ensureConnected(momai) {
     if (momai) this._tokens(momai);
 
-    // 1. Fast-path: se já está conectado, retorna imediatamente (0ms) sem lock nem fila
+    // 1. Single-flight: se já existe uma tentativa de conexão em andamento
+    // para o mesmo contexto/bridge, reaproveita a mesma Promise (inclusive no
+    // boot frio, sem conexões conhecidas). Chamadas com pontes diferentes são
+    // serializadas pelo mutex abaixo.
+    const flightKey = momai || null;
+    if (this._ensureConnectedPromise && this._ensureConnectedPromiseKey === flightKey) {
+      return this._ensureConnectedPromise;
+    }
+
+    // 2. Fast-path: se já está conectado, retorna imediatamente (0ms) sem lock nem fila
     const status = this.devices.getStatus();
     const haProvider = this.devices?.providers?.get?.('homeassistant') || status?.providers?.homeassistant;
     if (this.isConnected && this.connections.length > 0 && status.connected && haProvider?.connected) {
       return this.getStatus();
     }
 
-    // 2. Single-flight: se já existe uma tentativa de conexão em andamento (e já temos conexões conhecidas),
-    // reaproveita a mesma Promise para evitar fila sequencial de tentativas demoradas.
-    if (this._ensureConnectedPromise && this.connections.length > 0) {
-      return this._ensureConnectedPromise;
-    }
-
-    this._ensureConnectedPromise = this._withLock(async () => {
+    const attempt = this._withLock(async () => {
       if (momai) this._tokens(momai);
       const currentStatus = this.devices.getStatus();
       const currentHaProvider = this.devices?.providers?.get?.('homeassistant') || currentStatus?.providers?.homeassistant;
@@ -141,37 +158,47 @@ class MomAIHomeConnector extends EventEmitter {
             this.isConnected = true;
             return this.getStatus();
           }
-        } catch {}
+        } catch (err) {
+          this._warn('[MomAIHomeConnector] Falha ao reconectar provider Home Assistant:', err.message);
+        }
         // Already registered with credentials: do NOT fall through to init(), which would
         // disconnect the existing provider, clear cachedDevices, and double-connect.
         return this.getStatus();
       }
 
       if (!currentHaProvider || this.connections.length === 0) {
-        await this.init(momai).catch(() => {});
+        await this.init(momai).catch((err) => {
+          this._warn('[MomAIHomeConnector] Falha no init durante ensureConnected:', err.message);
+        });
       }
 
       return this.getStatus();
-    }).finally(() => {
-      this._ensureConnectedPromise = null;
     });
 
-    return this._ensureConnectedPromise;
+    this._ensureConnectedPromise = attempt;
+    this._ensureConnectedPromiseKey = flightKey;
+    const clearIfCurrent = () => {
+      if (this._ensureConnectedPromise === attempt) {
+        this._ensureConnectedPromise = null;
+        this._ensureConnectedPromiseKey = null;
+      }
+    };
+    attempt.then(clearIfCurrent, clearIfCurrent);
+    return attempt;
   }
 
   async connectToHomeAssistant(url, token, name, momai) {
     if (!url || !token) throw new Error('URL e token do Home Assistant são obrigatórios');
-    url = String(url).trim().replace(/\/+$/, '');
+    // Validação/normalização única (HTTP só local/privado, sem credenciais/query/fragment)
+    url = normalizeBaseUrl(String(url));
     token = String(token).trim();
-    const parsedUrl = new URL(url);
-    if (!['http:', 'https:'].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
-      throw new Error('A URL deve usar HTTP ou HTTPS e não pode conter credenciais');
-    }
     this._tokens(momai);
     const displayName = name || 'Home Assistant';
 
     // Desconecta e remove conexões antigas do mesmo tipo para manter apenas a conexão ativa
-    await this.disconnectAll(momai).catch(() => {});
+    await this.disconnectAll(momai).catch((err) => {
+      this._warn('[MomAIHomeConnector] Falha ao desconectar conexões antigas:', err?.message || err);
+    });
 
     this.auth.setCredentials(url, token);
 
@@ -208,7 +235,9 @@ class MomAIHomeConnector extends EventEmitter {
     this.lastCredentials = { url, token, name: displayName };
 
     const entities = await this.devices.listDevices('homeassistant');
-    await this.tokenManager.cacheEntities(connectionId, entities).catch(() => {});
+    await this.tokenManager.cacheEntities(connectionId, entities).catch((err) => {
+      this._warn('[MomAIHomeConnector] Falha ao salvar cache de entidades:', err?.message || err);
+    });
 
     if (!this.connections.some((c) => c.id === connectionId)) {
       this.connections.push({ id: connectionId, type: 'homeassistant', name: displayName, email: 'local' });
@@ -230,7 +259,9 @@ class MomAIHomeConnector extends EventEmitter {
       if (savedConnection?.config) {
         return { url: savedConnection.config.url || '', token: savedConnection.config.token || '', name: savedConnection.name || '' };
       }
-    } catch {}
+    } catch (err) {
+      this._warn('[MomAIHomeConnector] Falha ao ler última conexão:', err?.message || err);
+    }
 
     if (this.lastCredentials && (this.lastCredentials.url || this.lastCredentials.token)) {
       return { url: this.lastCredentials.url || '', token: this.lastCredentials.token || '', name: this.lastCredentials.name || '' };
@@ -241,7 +272,9 @@ class MomAIHomeConnector extends EventEmitter {
       if (savedTokenCreds && (savedTokenCreds.url || savedTokenCreds.token)) {
         return { url: savedTokenCreds.url || '', token: savedTokenCreds.token || '', name: savedTokenCreds.name || '' };
       }
-    } catch {}
+    } catch (err) {
+      this._warn('[MomAIHomeConnector] Falha ao ler credenciais salvas:', err?.message || err);
+    }
 
     return { url: '', token: '', name: '' };
   }
@@ -255,7 +288,9 @@ class MomAIHomeConnector extends EventEmitter {
           const cached = await this.tokenManager.getCachedEntities(connectionId || conns[0].id);
           if (cached && cached.length > 0) return cached;
         }
-      } catch {}
+      } catch (err) {
+        this._warn('[MomAIHomeConnector] Falha ao ler dispositivos do cache:', err?.message || err);
+      }
       return [];
     }
 
@@ -273,7 +308,9 @@ class MomAIHomeConnector extends EventEmitter {
           const cached = await this.tokenManager.getCachedEntities(c.id);
           if (cached && cached.length > 0) return cached;
         }
-      } catch {}
+      } catch (err) {
+        this._warn('[MomAIHomeConnector] Falha ao ler cache de dispositivos:', err?.message || err);
+      }
     }
     return devices;
   }
@@ -281,12 +318,16 @@ class MomAIHomeConnector extends EventEmitter {
   async syncDevices(connectionId) {
     const devices = await this.getDevices(connectionId);
     if (connectionId && devices.length > 0) {
-      await this.tokenManager.cacheEntities(connectionId, devices).catch(() => {});
+      await this.tokenManager.cacheEntities(connectionId, devices).catch((err) => {
+        this._warn('[MomAIHomeConnector] Falha ao atualizar cache de dispositivos:', err?.message || err);
+      });
     } else if (this.connections.length === 1 && devices.length > 0) {
       // Conexão única (design atual): grava o cache sob a conexão correta em
       // vez de duplicar os devices sob TODAS as conexões (B3). Com múltiplas
       // conexões não dá para saber a origem de cada device sem connection_id.
-      await this.tokenManager.cacheEntities(this.connections[0].id, devices).catch(() => {});
+      await this.tokenManager.cacheEntities(this.connections[0].id, devices).catch((err) => {
+        this._warn('[MomAIHomeConnector] Falha ao atualizar cache de dispositivos:', err?.message || err);
+      });
     }
     return devices;
   }
@@ -339,13 +380,19 @@ class MomAIHomeConnector extends EventEmitter {
   async disconnectAll(momai) {
     this._tokens(momai);
     await this.devices.disconnectAll();
-    await this.tokenManager.deactivateAllConnections().catch(() => {});
-    await this.tokenManager.clearLastCredentials().catch(() => {});
+    await this.tokenManager.deactivateAllConnections().catch((err) => {
+      this._warn('[MomAIHomeConnector] Falha ao desativar auto-conexão:', err?.message || err);
+    });
+    await this.tokenManager.clearLastCredentials().catch((err) => {
+      this._warn('[MomAIHomeConnector] Falha ao limpar credenciais transitórias:', err?.message || err);
+    });
     // Persist the cleared transient credential through the same store so a
     // restart never resurrects it.
     try {
       await this.tokenManager.setLastCredentials(null);
-    } catch {}
+    } catch (err) {
+      this._warn('[MomAIHomeConnector] Falha ao persistir limpeza de credenciais:', err?.message || err);
+    }
     this.connections = [];
     this.lastCredentials = null;
     this.auth.setCredentials('', '');
