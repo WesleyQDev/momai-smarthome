@@ -27,6 +27,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Derive and validate version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match v$VERSION (package.json)"
+            exit 1
+          fi
+
       - name: Run tests
         run: pnpm test
 
@@ -43,12 +52,17 @@ jobs:
 
       - name: Create release ZIP
         run: |
-          ZIP="MomAISmartHome-${GITHUB_REF_NAME}.zip"
-          zip -r "$ZIP" manifest.json SKILL.md package.json README.md README.pt-BR.md README.es.md README.fr.md README.de.md README.it.md \
+          ZIP="MomAISmartHome-v${VERSION}.zip"
+          zip -r "$ZIP" manifest.json SKILL.md AUTOMATION.md package.json README.md README.pt-BR.md README.es.md README.fr.md README.de.md README.it.md \
             LICENSE icon.png app.png dist node_modules -x "node_modules/.cache/*"
+          sha256sum "$ZIP" > "$ZIP.sha256"
+          cat "$ZIP.sha256"
           echo "asset=$ZIP" >> "$GITHUB_ENV"
+          echo "asset_sha256=$ZIP.sha256" >> "$GITHUB_ENV"
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.asset }}
+          files: |
+            ${{ env.asset }}
+            ${{ env.asset_sha256 }}

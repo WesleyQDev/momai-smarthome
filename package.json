@@ -1,11 +1,12 @@
 {
   "name": "momai-smarthome",
   "version": "1.7.0",
-  "description": "MomAI Smart Home - ExtensÃ£o de automaÃ§Ã£o residencial com suporte a Home Assistant e provedores plugÃ¡veis",
-  "main": "src/index.ts",
+  "description": "MomAI Smart Home - Extensão de automação residencial com suporte a Home Assistant e provedores plugáveis",
+  "main": "dist/runtime.js",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node test-runner.ts",
+    "test": "node scripts/run-tests.mjs",
+    "test:legacy": "node test-runner.ts",
     "check": "pnpm build && pnpm test"
   },
   "keywords": [
@@ -16,7 +17,7 @@
     "iot",
     "automation"
   ],
-  "author": "MomAI Team",
+  "author": "WesleyQDev",
   "license": "MIT",
   "devDependencies": {
     "esbuild": "^0.25.0"
