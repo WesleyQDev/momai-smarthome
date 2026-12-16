@@ -57,8 +57,6 @@
   "device.closed": "Geschlossen",
   "device.locked": "Verriegelt",
   "device.unlocked": "Entriegelt",
-  "device.trancado": "Verriegelt",
-  "device.destrancado": "Entriegelt",
   "device.playing": "Wiedergabe",
   "device.paused": "Pausiert",
   "device.online": "Online",
@@ -230,5 +228,12 @@
   "widget.status.limit": "Max. Geräte",
   "widget.toggles.title": "Schnellschalter",
   "widget.toggles.loading": "Schalter werden geladen…",
-  "widget.toggles.needsSetup": "Erneut über die Galerie hinzufügen und Geräte wählen."
+  "widget.toggles.needsSetup": "Erneut über die Galerie hinzufügen und Geräte wählen.",
+  "errors.httpError": "Anfrage fehlgeschlagen (HTTP {status})",
+  "errors.commandFailed": "Befehl konnte nicht ausgeführt werden",
+  "errors.loadFailed": "Geräte konnten nicht geladen werden",
+  "status.stale": "Veraltet",
+  "widget.errors.loadFailed": "Geräte konnten nicht geladen werden.",
+  "widget.errors.commandFailed": "Befehl konnte nicht ausgeführt werden.",
+  "widget.overflow": "+{count}"
 }

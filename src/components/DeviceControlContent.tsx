@@ -3,12 +3,10 @@ import { useSmartHomeI18n } from '../i18n'
 import { extFetch } from '../shared/hostApi'
 import {
   CONTROLLABLE_DOMAINS,
-  DOMAIN_KEYS,
   getDomainLabel,
-  type Device,
-  type EntityAttributes,
-  type EntityState
+  type Device
 } from '../shared/device'
+import { useExtensionEvents } from './useExtensionEvents'
 import {
   SvgPower,
   SvgSun,
@@ -26,12 +24,8 @@ import {
   SvgBack,
   SvgTv,
   SvgYoutube,
-  getDomainSvgIcon,
   getDynamicSvgIcon
 } from './SvgIcons'
-
-export type { Device, EntityAttributes, EntityState } from '../shared/device'
-export { CONTROLLABLE_DOMAINS } from '../shared/device'
 
 function volumeToPercent(volume: number | null | undefined): number {
   if (volume === null || volume === undefined || !Number.isFinite(volume)) return 0
@@ -97,46 +91,6 @@ function useThrottledSend<T>(intervalMs: number, send: (value: T) => void) {
   return { schedule, flush }
 }
 
-// Re-export Svg components for backward compatibility
-export {
-  SvgPower,
-  SvgSun,
-  SvgColorWheel,
-  SvgTemp,
-  SvgPlay,
-  SvgPause,
-  SvgPrev,
-  SvgNext,
-  SvgMute,
-  SvgMuteStrikethrough,
-  SvgVolDown,
-  SvgVolUp,
-  SvgHome,
-  SvgBack,
-  SvgTv,
-  SvgYoutube
-}
-
-export const DOMAIN_ICONS: Record<string, string> = {
-  light: 'light',
-  switch: 'switch',
-  fan: 'fan',
-  cover: 'cover',
-  lock: 'lock',
-  climate: 'climate',
-  sensor: 'sensor',
-  binary_sensor: 'binary_sensor',
-  media_player: 'media_player',
-  camera: 'camera',
-  vacuum: 'vacuum',
-  scene: 'scene',
-  automation: 'automation',
-  alarm_control_panel: 'alarm_control_panel',
-  sun: 'sun',
-  weather: 'weather',
-  remote: 'remote'
-}
-
 export function hslToRgb(h: number, s: number, l: number): [number, number, number] {
   let r: number, g: number, b: number
   if (s === 0) {
@@ -164,16 +118,78 @@ export function rgbToHex(r: number, g: number, b: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`
 }
 
-export function getDynamicIcon(device: Device): React.ReactElement {
-  return getDynamicSvgIcon(device, 20)
+function parseHexColor(hex: string): [number, number, number] | null {
+  const value = String(hex || '').trim().replace(/^#/, '')
+  if (/^[0-9a-fA-F]{3}$/.test(value)) {
+    return [
+      parseInt(value[0] + value[0], 16),
+      parseInt(value[1] + value[1], 16),
+      parseInt(value[2] + value[2], 16)
+    ]
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(value)) {
+    return [
+      parseInt(value.slice(0, 2), 16),
+      parseInt(value.slice(2, 4), 16),
+      parseInt(value.slice(4, 6), 16)
+    ]
+  }
+  return null
 }
 
-export function ColorWheelPicker({ selectedHex, onChange, onCommit }: { selectedHex: string; onChange: (rgb: [number, number, number], hex: string) => void; onCommit?: () => void }) {
+export function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255
+  const gn = g / 255
+  const bn = b / 255
+  const max = Math.max(rn, gn, bn)
+  const min = Math.min(rn, gn, bn)
+  const l = (max + min) / 2
+  if (max === min) return [0, 0, l]
+  const d = max - min
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+  let h: number
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6
+  else h = ((rn - gn) / d + 4) / 6
+  return [h * 360, s, l]
+}
+
+const COLOR_WHEEL_SIZE = 200
+const COLOR_WHEEL_CENTER = COLOR_WHEEL_SIZE / 2
+const COLOR_WHEEL_MAX_DIST = COLOR_WHEEL_CENTER - 12
+const DEFAULT_LIGHT_HEX = '#f97316'
+
+function colorHandleFromHex(selectedHex: string): { x: number; y: number; hue: number; sat: number } {
+  const rgb = parseHexColor(selectedHex) || parseHexColor(DEFAULT_LIGHT_HEX)!
+  const [hue, sat] = rgbToHsl(rgb[0], rgb[1], rgb[2])
+  const angle = (hue * Math.PI) / 180
+  const dist = Math.max(0, Math.min(1, sat)) * COLOR_WHEEL_MAX_DIST
+  return {
+    x: COLOR_WHEEL_CENTER + dist * Math.sin(angle),
+    y: COLOR_WHEEL_CENTER - dist * Math.cos(angle),
+    hue,
+    sat
+  }
+}
+
+export function ColorWheelPicker({
+  selectedHex,
+  onChange,
+  onCommit,
+  disabled = false,
+  ariaLabel
+}: {
+  selectedHex: string
+  onChange: (rgb: [number, number, number], hex: string) => void
+  onCommit?: () => void
+  disabled?: boolean
+  ariaLabel?: string
+}) {
   const wheelRef = useRef<HTMLDivElement>(null)
-  const [handlePos, setHandlePos] = useState<{ x: number; y: number }>({ x: 170, y: 170 })
+  const handle = colorHandleFromHex(selectedHex)
 
   const handlePointer = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!wheelRef.current) return
+    if (disabled || !wheelRef.current) return
     const rect = wheelRef.current.getBoundingClientRect()
     const centerX = rect.width / 2
     const centerY = rect.height / 2
@@ -184,27 +200,51 @@ export function ColorWheelPicker({ selectedHex, onChange, onCommit }: { selected
     const dist = Math.min(radius - 12, Math.sqrt(x * x + y * y))
 
     const angle = Math.atan2(x, -y)
-    const posX = centerX + dist * Math.sin(angle)
-    const posY = centerY - dist * Math.cos(angle)
-    setHandlePos({ x: posX, y: posY })
-
-    let hue = (angle * (180 / Math.PI) + 360) % 360
-    let sat = dist / (radius - 12)
+    const hue = (angle * (180 / Math.PI) + 360) % 360
+    const sat = dist / (radius - 12)
     const rgb = hslToRgb(hue, sat, 0.5)
     const hex = rgbToHex(rgb[0], rgb[1], rgb[2])
     onChange(rgb, hex)
   }
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return
+    let hue = handle.hue
+    let sat = handle.sat
+    if (e.key === 'ArrowLeft') hue = (hue - 10 + 360) % 360
+    else if (e.key === 'ArrowRight') hue = (hue + 10) % 360
+    else if (e.key === 'ArrowUp') sat = Math.min(1, sat + 0.08)
+    else if (e.key === 'ArrowDown') sat = Math.max(0, sat - 0.08)
+    else return
+    e.preventDefault()
+    e.stopPropagation()
+    const rgb = hslToRgb(hue, sat, 0.5)
+    onChange(rgb, rgbToHex(rgb[0], rgb[1], rgb[2]))
+  }
+
   return (
     <div
       ref={wheelRef}
-      className="sh-color-wheel"
+      className={`sh-color-wheel${disabled ? ' is-disabled' : ''}`}
       style={{ WebkitAppRegion: 'no-drag' } as any}
       onPointerDown={handlePointer}
       onPointerMove={(e) => { if (e.buttons === 1) handlePointer(e) }}
       onPointerUp={onCommit}
+      onPointerCancel={onCommit}
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-label={ariaLabel}
+      aria-disabled={disabled || undefined}
+      aria-valuemin={0}
+      aria-valuemax={360}
+      aria-valuenow={Math.round(handle.hue)}
+      aria-valuetext={selectedHex}
+      onKeyDown={handleKeyDown}
     >
-      <div className="sh-color-wheel-handle" style={{ left: `${handlePos.x}px`, top: `${handlePos.y}px` }} />
+      <div
+        className="sh-color-wheel-handle"
+        style={{ left: `${handle.x}px`, top: `${handle.y}px`, background: selectedHex }}
+      />
     </div>
   )
 }
@@ -215,7 +255,8 @@ export function DeviceControlCardContent({
   onClose,
   onToggle,
   callServiceApi,
-  isOverlay = false
+  isOverlay = false,
+  isOnline = true
 }: {
   device: Device
   allDevices?: Device[]
@@ -223,18 +264,36 @@ export function DeviceControlCardContent({
   onToggle?: (d: Device) => void
   callServiceApi?: (domain: string, service: string, data?: any, providerType?: string) => Promise<any>
   isOverlay?: boolean
+  isOnline?: boolean
 }) {
   const { t } = useSmartHomeI18n()
   const [currentDevice, setCurrentDevice] = useState<Device>(device)
+  const latestDevicePropRef = React.useRef<Device>(device)
+  latestDevicePropRef.current = device
+  const [controlError, setControlError] = useState<string | null>(null)
   const isUserInteractingRef = React.useRef(false)
   // Refs espelhados dos estados de controle, atualizados a cada render, para o
   // handler do SSE comparar com os valores MAIS RECENTES (e não com a closure
   // stale da primeira render — que deixava isUserInteractingRef travado em
   // true para sempre e congelava o feedback visual do card).
-  const brightnessRef = React.useRef<number>(currentDevice.state?.brightness ?? 94)
-  const isOnRef = React.useRef<boolean>(Boolean(currentDevice.state?.on))
-  const tempPctRef = React.useRef<number>(85)
-  const selectedRgbHexRef = React.useRef<string>('#f97316')
+  const initialHex = (() => {
+    if (device.state?.hexColor) return device.state.hexColor
+    if (Array.isArray(device.state?.rgbColor) && device.state.rgbColor.length === 3) {
+      return rgbToHex(device.state.rgbColor[0], device.state.rgbColor[1], device.state.rgbColor[2])
+    }
+    return DEFAULT_LIGHT_HEX
+  })()
+  const initialTempPct = device.state?.colorTempKelvin
+    ? Math.max(0, Math.min(100, Math.round(((6500 - device.state.colorTempKelvin) / (6500 - 2000)) * 100)))
+    : 85
+  const initialBrightness = device.state?.brightness ?? (device.state?.on ? 100 : 0)
+  const initialPlaying = device.state?.isPlaying !== undefined
+    ? Boolean(device.state.isPlaying)
+    : device.state?.rawState === 'playing'
+  const initialMuted = Boolean(device.state?.isMuted)
+
+  const brightnessRef = React.useRef<number>(initialBrightness)
+  const isOnRef = React.useRef<boolean>(Boolean(device.state?.on))
   // Debounce para nunca deixar isUserInteractingRef travado: se o SSE não
   // confirmar (HA sem SSE, valor fora da tolerância, etc.), o flag é resetado
   // pouco depois da última interação, permitindo que o estado volte a ser
@@ -244,9 +303,19 @@ export function DeviceControlCardContent({
   const brightnessDraggingRef = React.useRef(false)
   const tempDraggingRef = React.useRef(false)
 
+  const finishUserInteraction = () => {
+    isUserInteractingRef.current = false
+    if (interactionResetTimerRef.current) {
+      clearTimeout(interactionResetTimerRef.current)
+      interactionResetTimerRef.current = null
+    }
+    setCurrentDevice(latestDevicePropRef.current)
+  }
+
   React.useEffect(() => {
     // When user is interacting (slider drag, toggle click), don't override
-    // the local state with the prop — the SSE update will arrive later.
+    // the local state with the prop — apply the latest prop when it ends.
+    latestDevicePropRef.current = device
     if (!isUserInteractingRef.current) {
       setCurrentDevice(device)
     }
@@ -275,18 +344,19 @@ export function DeviceControlCardContent({
     : (effectiveAllDevices.find((candidate) => candidate.domain === 'media_player' && (candidate.name.toLowerCase().trim() === currentDevice.name.toLowerCase().trim() || candidate.id === currentDevice.id))?.id
       || effectiveAllDevices.find((candidate) => candidate.domain === 'media_player')?.id
       || currentDevice.id)
-  const [brightness, setBrightnessState] = useState<number>(currentDevice.state?.brightness ?? 94)
-  const [tempPct, setTempPctState] = useState<number>(85)
+  const [brightness, setBrightnessState] = useState<number>(initialBrightness)
+  const [tempPct, setTempPctState] = useState<number>(initialTempPct)
   const [activeTab, setActiveTab] = useState<'brightness' | 'color' | 'temp'>('brightness')
-  const [selectedRgbHex, setSelectedRgbHex] = useState<string>('#f97316')
+  const [selectedRgbHex, setSelectedRgbHex] = useState<string>(initialHex)
 
   const [isOn, setIsOn] = useState<boolean>(Boolean(currentDevice.state?.on))
-  const [isPlaying, setIsPlaying] = useState<boolean>(true)
-  const [isMuted, setIsMuted] = useState<boolean>(false)
+  const [isPlaying, setIsPlaying] = useState<boolean>(initialPlaying)
+  const [isMuted, setIsMuted] = useState<boolean>(initialMuted)
   const [showInputSelector, setShowInputSelector] = useState<boolean>(false)
   const initialVolumePercent = volumeToPercent(volumeDevice.state?.volume)
   const [volumePercent, setVolumePercent] = useState<number>(initialVolumePercent)
   const volumePercentRef = useRef(initialVolumePercent)
+  const volumeQueueRef = useRef<Promise<void>>(Promise.resolve())
   const [activeVolumeButton, setActiveVolumeButton] = useState<'down' | 'up' | null>(null)
   const volumeFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -305,19 +375,16 @@ export function DeviceControlCardContent({
     }
     if (currentDevice.state?.hexColor) {
       setSelectedRgbHex(currentDevice.state.hexColor)
-      selectedRgbHexRef.current = currentDevice.state.hexColor
     } else if (Array.isArray(currentDevice.state?.rgbColor) && currentDevice.state.rgbColor.length === 3) {
       const rgb = currentDevice.state.rgbColor
       const hex = `#${rgb[0].toString(16).padStart(2, '0')}${rgb[1].toString(16).padStart(2, '0')}${rgb[2].toString(16).padStart(2, '0')}`
       setSelectedRgbHex(hex)
-      selectedRgbHexRef.current = hex
     }
     if (currentDevice.state?.colorTempKelvin) {
       const pct = Math.max(0, Math.min(100, Math.round(((6500 - currentDevice.state.colorTempKelvin) / (6500 - 2000)) * 100)))
       setTempPctState(pct)
-      tempPctRef.current = pct
     }
-    if (currentDevice.domain === 'media_player') {
+    if (currentDevice.domain === 'media_player' || currentDevice.domain === 'remote') {
       if (currentDevice.state?.isPlaying !== undefined) {
         setIsPlaying(currentDevice.state.isPlaying)
       } else if (currentDevice.state?.rawState) {
@@ -336,74 +403,53 @@ export function DeviceControlCardContent({
     setVolumePercent(nextVolumePercent)
   }, [volumeDevice.state?.volume])
 
-  React.useEffect(() => {
-    let eventSource: EventSource | null = null
+  const sseStatus = useExtensionEvents({
+    extensionId: 'momai-smarthome',
+    enabled: true,
+    entityIds: [currentDevice.id, volumeDevice.id],
+    onEvent: (payload) => {
+      if (payload?.eventType !== 'state_changed') return
+      const updatedDevice: Device | undefined = payload.data?.device
+      if (!updatedDevice?.id) return
+      const isMatchCurrent = updatedDevice.id === currentDevice.id
+      const isMatchVolume = updatedDevice.id === volumeDevice.id
 
-    try {
-      const sseUrl = `${getApiBaseUrl()}/extensions/events`
-      eventSource = new EventSource(sseUrl)
-
-      eventSource.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data)
-          if (payload.type === 'extension_event' && payload.eventType === 'state_changed') {
-            const updatedDevice: Device = payload.data?.device
-            if (updatedDevice) {
-              const isMatchCurrent = updatedDevice.id === currentDevice.id ||
-                updatedDevice.name.toLowerCase().trim() === currentDevice.name.toLowerCase().trim()
-              const isMatchVolume = updatedDevice.id === volumeDevice.id ||
-                updatedDevice.name.toLowerCase().trim() === volumeDevice.name.toLowerCase().trim()
-
-              if (isMatchCurrent) {
-                // Don't overwrite device state from SSE while user is actively
-                // interacting with controls — the local state is more current.
-                if (!isUserInteractingRef.current) {
-                  setCurrentDevice((prev) => ({
-                    ...prev,
-                    ...updatedDevice,
-                    state: { ...prev.state, ...updatedDevice.state },
-                    attributes: { ...prev.attributes, ...updatedDevice.attributes }
-                  }))
-                } else {
-                  // User is interacting. Check if the SSE state matches the
-                  // user's intended state — if so, the HA confirmed the change
-                  // and we can stop blocking SSE updates. Compare against the
-                  // refs (most recent values), not the stale closure.
-                  const sseBrightness = updatedDevice.state?.brightness
-                  const sseOn = updatedDevice.state?.on
-                  const onMatches = sseOn === undefined || sseOn === isOnRef.current
-                  const brightnessMatches = sseBrightness == null || Math.abs(sseBrightness - brightnessRef.current) <= 1
-                  const confirmed =
-                    !payload.data?.optimistic &&
-                    onMatches &&
-                    brightnessMatches &&
-                    (sseOn !== undefined || sseBrightness != null)
-                  if (confirmed) {
-                    isUserInteractingRef.current = false
-                    if (interactionResetTimerRef.current) {
-                      clearTimeout(interactionResetTimerRef.current)
-                      interactionResetTimerRef.current = null
-                    }
-                  }
-                }
-              }
-              if (isMatchVolume && updatedDevice.state?.volume !== undefined && updatedDevice.state.volume !== null) {
-                const nextVol = volumeToPercent(updatedDevice.state.volume)
-                setVolumePercent(nextVol)
-                volumePercentRef.current = nextVol
-              }
-            }
+      if (isMatchCurrent) {
+        // Don't overwrite device state from SSE while user is actively
+        // interacting with controls — the local state is more current.
+        if (!isUserInteractingRef.current) {
+          setCurrentDevice((prev) => ({
+            ...prev,
+            ...updatedDevice,
+            state: { ...prev.state, ...updatedDevice.state },
+            attributes: { ...prev.attributes, ...updatedDevice.attributes }
+          }))
+        } else {
+          // User is interacting. Check if the SSE state matches the
+          // user's intended state — if so, the HA confirmed the change
+          // and we can stop blocking SSE updates. Compare against the
+          // refs (most recent values), not the stale closure.
+          const sseBrightness = updatedDevice.state?.brightness
+          const sseOn = updatedDevice.state?.on
+          const onMatches = sseOn === undefined || sseOn === isOnRef.current
+          const brightnessMatches = sseBrightness == null || Math.abs(sseBrightness - brightnessRef.current) <= 1
+          const confirmed =
+            !payload.data?.optimistic &&
+            onMatches &&
+            brightnessMatches &&
+            (sseOn !== undefined || sseBrightness != null)
+          if (confirmed) {
+            finishUserInteraction()
           }
-        } catch (err) {}
+        }
       }
-    } catch (err) {}
-
-    return () => {
-      if (eventSource) {
-        eventSource.close()
+      if (isMatchVolume && updatedDevice.state?.volume !== undefined && updatedDevice.state.volume !== null) {
+        const nextVol = volumeToPercent(updatedDevice.state.volume)
+        setVolumePercent(nextVol)
+        volumePercentRef.current = nextVol
       }
     }
-  }, [currentDevice.id, currentDevice.name, volumeDevice.id, volumeDevice.name])
+  })
 
   React.useEffect(() => {
     return () => {
@@ -428,9 +474,12 @@ export function DeviceControlCardContent({
     { key: 'color.coralRed', color: '#f87171', rgb: [248, 113, 113] }
   ]
 
+  const commandFailed = (res: any): boolean =>
+    res?.ok === false || res?.success === false || Boolean(res?.error)
+
   async function defaultCallService(domain: string, service: string, data: any = {}, providerType = 'homeassistant') {
     return extFetch('/extensions/momai-smarthome/command', {
-      toolName: 'callService',
+      toolName: 'call_service',
       args: { domain, service, data, providerType }
     })
   }
@@ -441,7 +490,7 @@ export function DeviceControlCardContent({
         const res = await callServiceApi(domain, service, data, 'homeassistant')
         if (res !== undefined) return res
       } catch (err) {
-        console.warn('[SmartHome] callServiceApi failed:', err)
+        console.warn('[SmartHome] call_service_api_failed', err)
       }
     }
 
@@ -450,30 +499,40 @@ export function DeviceControlCardContent({
       try {
         return await winApi.callService(domain, service, data, 'homeassistant')
       } catch (err) {
-        console.warn('[SmartHome] window.api.callService failed:', err)
+        console.warn('[SmartHome] window_api_call_service_failed', err)
       }
     }
 
     return defaultCallService(domain, service, data, 'homeassistant')
   }
 
+  const reportControlFailure = (err?: unknown) => {
+    if (err !== undefined) console.warn('[SmartHome] control_command_failed', err)
+    setControlError(t('errors.commandFailed'))
+    finishUserInteraction()
+  }
+
   // Throttled senders for the drag controls: the sliders and the color wheel
   // fire on every pointer move, so the service call is coalesced and the last
   // value is always delivered on release.
+  const sendThrottledService = (args: Record<string, unknown>) => {
+    executeService('light', 'turn_on', { entity_id: device.id, ...args })
+      .then((res) => {
+        if (commandFailed(res)) reportControlFailure()
+      })
+      .catch((err) => reportControlFailure(err))
+  }
   const brightnessThrottle = useThrottledSend<number>(SLIDER_THROTTLE_MS, (pct) => {
-    executeService('light', 'turn_on', { entity_id: device.id, brightness_pct: pct }).catch(() => {
-      isUserInteractingRef.current = false
-    })
+    if (!isOnline) return
+    sendThrottledService({ brightness_pct: pct })
   })
   const tempThrottle = useThrottledSend<number>(SLIDER_THROTTLE_MS, (kelvin) => {
-    executeService('light', 'turn_on', { entity_id: device.id, color_temp_kelvin: kelvin }).catch(() => {
-      isUserInteractingRef.current = false
-    })
+    if (!isOnline) return
+    sendThrottledService({ color_temp_kelvin: kelvin })
   })
   const colorThrottle = useThrottledSend<[number, number, number]>(COLOR_THROTTLE_MS, (rgb) => {
-    executeService('light', 'turn_on', { entity_id: device.id, rgb_color: rgb }).catch(() => {
-      isUserInteractingRef.current = false
-    })
+    if (!isOnline) return
+    sendThrottledService({ rgb_color: rgb })
   })
 
   React.useEffect(() => {
@@ -493,7 +552,7 @@ export function DeviceControlCardContent({
       try {
         const result = await extFetch(
           '/extensions/momai-smarthome/command',
-          { toolName: 'getDeviceState', args: { deviceId: volumeDevice.id, providerType: 'homeassistant' } },
+          { toolName: 'get_device_state', args: { deviceId: volumeDevice.id, providerType: 'homeassistant' } },
           4000
         )
         if (result?.ok === false) {
@@ -511,7 +570,8 @@ export function DeviceControlCardContent({
         const nextVolumePercent = volumeToPercent(refreshedDevice.state.volume)
         volumePercentRef.current = nextVolumePercent
         setVolumePercent(nextVolumePercent)
-      } catch {
+      } catch (err) {
+        console.warn('[SmartHome] volume_sync_failed', err)
         consecutiveErrors++
         if (consecutiveErrors >= 2) backoffUntil = Date.now() + 30000
       } finally {
@@ -525,7 +585,7 @@ export function DeviceControlCardContent({
       disposed = true
       window.clearInterval(intervalId)
     }
-  }, [device.domain, volumeDevice.id, volumeDevice.name])
+  }, [device.domain, volumeDevice.id])
 
   // Marca o início de uma interação do usuário e agenda um reset de segurança:
   // se o SSE de confirmação não chegar (HA sem WebSocket/SSE, valor fora da
@@ -537,33 +597,50 @@ export function DeviceControlCardContent({
       clearTimeout(interactionResetTimerRef.current)
     }
     interactionResetTimerRef.current = setTimeout(() => {
-      isUserInteractingRef.current = false
-      interactionResetTimerRef.current = null
+      finishUserInteraction()
     }, 4500)
   }
 
   const handleBrightnessChange = (pct: number) => {
+    if (!isOnline) return
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)))
+    setControlError(null)
     beginUserInteraction()
-    setBrightnessState(pct)
-    brightnessRef.current = pct
-    if (pct > 0 && !isOn) setIsOn(true)
-    if (pct === 0 && isOn) setIsOn(false)
-    brightnessThrottle.schedule(pct)
+    setBrightnessState(clamped)
+    brightnessRef.current = clamped
+    if (clamped > 0 && !isOn) {
+      setIsOn(true)
+      isOnRef.current = true
+    }
+    if (clamped === 0 && isOn) {
+      setIsOn(false)
+      isOnRef.current = false
+    }
+    brightnessThrottle.schedule(clamped)
   }
 
   const handleTempSliderChange = (pct: number) => {
+    if (!isOnline) return
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)))
+    setControlError(null)
     beginUserInteraction()
-    setTempPctState(pct)
-    tempPctRef.current = pct
-    if (!isOn) setIsOn(true)
-    tempThrottle.schedule(Math.round(6500 - (pct / 100) * (6500 - 2000)))
+    setTempPctState(clamped)
+    if (!isOn) {
+      setIsOn(true)
+      isOnRef.current = true
+    }
+    tempThrottle.schedule(Math.round(6500 - (clamped / 100) * (6500 - 2000)))
   }
 
   const handleColorChange = (rgb: [number, number, number], hex: string) => {
+    if (!isOnline) return
+    setControlError(null)
     beginUserInteraction()
     setSelectedRgbHex(hex)
-    selectedRgbHexRef.current = hex
-    if (!isOn) setIsOn(true)
+    if (!isOn) {
+      setIsOn(true)
+      isOnRef.current = true
+    }
     colorThrottle.schedule(rgb)
   }
 
@@ -585,7 +662,9 @@ export function DeviceControlCardContent({
     draggingRef.current = true
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
-    } catch {}
+    } catch (err) {
+      console.warn('[SmartHome] pointer_capture_failed', err)
+    }
   }
 
   const endSliderDrag = (
@@ -597,7 +676,9 @@ export function DeviceControlCardContent({
     draggingRef.current = false
     try {
       event.currentTarget.releasePointerCapture(event.pointerId)
-    } catch {}
+    } catch (err) {
+      console.warn('[SmartHome] pointer_release_failed', err)
+    }
     flush()
   }
 
@@ -617,6 +698,11 @@ export function DeviceControlCardContent({
   const lastSentToggleStateRef = React.useRef<boolean | null>(null)
 
   const handleToggle = async () => {
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return
+    }
+    setControlError(null)
     const nextState = !isOnRef.current
     beginUserInteraction()
     setIsOn(nextState)
@@ -651,8 +737,9 @@ export function DeviceControlCardContent({
 
         try {
           const results = await Promise.all(promises)
-          const failed = results.some((r: any) => !r || r.ok === false || r.success === false || Boolean(r.error))
+          const failed = results.some((r: any) => !r || commandFailed(r))
           if (failed) {
+            setControlError(t('errors.commandFailed'))
             if (desiredToggleStateRef.current === null) {
               const rollbackState = lastSentToggleStateRef.current !== null ? lastSentToggleStateRef.current : !targetState
               setIsOn(rollbackState)
@@ -665,7 +752,9 @@ export function DeviceControlCardContent({
             lastSentToggleStateRef.current = targetState
             beginUserInteraction()
           }
-        } catch {
+        } catch (err) {
+          console.warn('[SmartHome] toggle_command_failed', err)
+          setControlError(t('errors.commandFailed'))
           if (desiredToggleStateRef.current === null) {
             const rollbackState = lastSentToggleStateRef.current !== null ? lastSentToggleStateRef.current : !targetState
             setIsOn(rollbackState)
@@ -682,7 +771,12 @@ export function DeviceControlCardContent({
     }
   }
 
-  const handleSendRemoteCommand = async (command: string) => {
+  const handleSendRemoteCommand = async (command: string): Promise<boolean> => {
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return false
+    }
+    setControlError(null)
     const targetId = device.id
     const domain = device.domain
     const cmdUpper = command.toUpperCase()
@@ -691,16 +785,31 @@ export function DeviceControlCardContent({
     // accept media_player entities, so remote-only cards target the matching
     // media player instead of the remote entity.
     if (cmdUpper === 'PLAY' || cmdUpper === 'PAUSE' || cmdUpper === 'PLAY_PAUSE') {
-      await executeService('media_player', 'media_play_pause', { entity_id: mediaTargetId })
-      return
+      try {
+        const res = await executeService('media_player', 'media_play_pause', { entity_id: mediaTargetId })
+        return !commandFailed(res)
+      } catch (err) {
+        console.warn('[SmartHome] media_play_pause_failed', err)
+        return false
+      }
     }
     if (cmdUpper === 'PREV' || cmdUpper === 'PREVIOUS') {
-      await executeService('media_player', 'media_previous_track', { entity_id: mediaTargetId })
-      return
+      try {
+        const res = await executeService('media_player', 'media_previous_track', { entity_id: mediaTargetId })
+        return !commandFailed(res)
+      } catch (err) {
+        console.warn('[SmartHome] media_previous_track_failed', err)
+        return false
+      }
     }
     if (cmdUpper === 'NEXT') {
-      await executeService('media_player', 'media_next_track', { entity_id: mediaTargetId })
-      return
+      try {
+        const res = await executeService('media_player', 'media_next_track', { entity_id: mediaTargetId })
+        return !commandFailed(res)
+      } catch (err) {
+        console.warn('[SmartHome] media_next_track_failed', err)
+        return false
+      }
     }
 
     // 2. Se a ação for um app (ex: YouTube ou Netflix)
@@ -717,45 +826,37 @@ export function DeviceControlCardContent({
         || targetId
       const candidateRemote = effectiveAllDevices.find(d => d.domain === 'remote') || (targetId !== mediaId ? { id: targetId } : null)
 
-      console.log(`[SmartHome] YouTube/Netflix: mediaId=${mediaId} candidateRemote=${candidateRemote?.id} targetId=${targetId} allDomains=${effectiveAllDevices.map(d => d.id).join(',')}`)
-
       // 2a. Tentar media_player.play_media com o appId do Android TV
       try {
-        console.log(`[SmartHome] YouTube/Netflix: trying media_player.play_media on ${mediaId}`)
         const res = await executeService('media_player', 'play_media', {
           entity_id: mediaId,
           media_content_type: 'app',
           media_content_id: appId
         })
-        console.log('[SmartHome] YouTube/Netflix: media_player.play_media result:', JSON.stringify(res))
-        if (res?.success !== false && res?.ok !== false) return
-      } catch (e) {
-        console.log('[SmartHome] YouTube/Netflix: media_player.play_media threw:', e)
+        if (!commandFailed(res)) return true
+      } catch (err) {
+        console.warn('[SmartHome] app_play_media_failed', err)
       }
 
       // 2b. Tentar remote.turn_on com activity no remote (ex: remote.tv_thucos)
       if (candidateRemote) {
         try {
-          console.log(`[SmartHome] YouTube/Netflix: trying remote.turn_on on ${candidateRemote.id}`)
           const res = await executeService('remote', 'turn_on', {
             entity_id: candidateRemote.id,
             activity: appId
           })
-          console.log('[SmartHome] YouTube/Netflix: remote.turn_on result:', JSON.stringify(res))
-          if (res?.success !== false && res?.ok !== false) return
-        } catch (e) {
-          console.log('[SmartHome] YouTube/Netflix: remote.turn_on threw:', e)
+          if (!commandFailed(res)) return true
+        } catch (err) {
+          console.warn('[SmartHome] app_remote_turn_on_failed', err)
         }
       }
 
       // 2c. Tentar media_player.select_source
       try {
-        console.log(`[SmartHome] YouTube/Netflix: trying media_player.select_source on ${mediaId}`)
         const res = await executeService('media_player', 'select_source', { entity_id: mediaId, source: sourceName })
-        console.log('[SmartHome] YouTube/Netflix: media_player.select_source result:', JSON.stringify(res))
-        if (res?.success !== false && res?.ok !== false) return
-      } catch (e) {
-        console.log('[SmartHome] YouTube/Netflix: media_player.select_source threw:', e)
+        if (!commandFailed(res)) return true
+      } catch (err) {
+        console.warn('[SmartHome] app_select_source_failed', err)
       }
     }
 
@@ -789,8 +890,10 @@ export function DeviceControlCardContent({
             entity_id: remoteTargetId,
             command: [cmdCandidate]
           })
-          if (res?.success !== false && res?.ok !== false) return
-        } catch (err) {}
+          if (!commandFailed(res)) return true
+        } catch (err) {
+          console.warn('[SmartHome] remote_send_command_failed', err)
+        }
       }
     }
 
@@ -802,8 +905,10 @@ export function DeviceControlCardContent({
           media_content_type: 'action',
           media_content_id: cmdCandidate
         })
-        if (res?.success !== false && res?.ok !== false) return
-      } catch (e) {}
+        if (!commandFailed(res)) return true
+      } catch (err) {
+        console.warn('[SmartHome] media_play_media_action_failed', err)
+      }
 
       try {
         const res = await executeService('media_player', 'play_media', {
@@ -811,39 +916,60 @@ export function DeviceControlCardContent({
           media_content_type: 'key',
           media_content_id: cmdCandidate
         })
-        if (res?.success !== false && res?.ok !== false) return
-      } catch (e) {}
+        if (!commandFailed(res)) return true
+      } catch (err) {
+        console.warn('[SmartHome] media_play_media_key_failed', err)
+      }
     }
 
     // 5. Fallback final via remote.send_command no ID da própria entidade media_player (usado por algumas integrações do HA)
     for (const cmdCandidate of candidates) {
       try {
-        await executeService('remote', 'send_command', {
+        const res = await executeService('remote', 'send_command', {
           entity_id: targetId,
           command: [cmdCandidate]
         })
-        return
-      } catch (e) {}
+        if (!commandFailed(res)) return true
+      } catch (err) {
+        console.warn('[SmartHome] remote_send_command_fallback_failed', err)
+      }
     }
+    return false
   }
 
   const handleSelectSource = async (source: string) => {
-    setShowInputSelector(false)
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return
+    }
+    setControlError(null)
     // Input switching is implemented once in the worker/provider (sequential
     // attempts + source confirmation). The UI only requests the source by
     // name, including custom entries from the TV's own source list.
     try {
-      await extFetch('/extensions/momai-smarthome/command', {
+      const res = await extFetch('/extensions/momai-smarthome/command', {
         toolName: 'control_tv_remote',
         args: { device_name: device.id, command: source }
       })
+      if (commandFailed(res)) {
+        setControlError(t('errors.commandFailed'))
+        return
+      }
+      setShowInputSelector(false)
     } catch (err) {
-      console.warn('[SmartHome] Falha ao trocar a entrada da TV:', err)
+      console.warn('[SmartHome] select_source_failed', err)
+      setControlError(t('errors.commandFailed'))
     }
   }
 
   const handleVolumeChange = async (direction: 'down' | 'up') => {
-    const nextVolumePercent = Math.max(0, Math.min(100, volumePercentRef.current + (direction === 'up' ? 1 : -1)))
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return
+    }
+    setControlError(null)
+    const previousPercent = volumePercentRef.current
+    const nextVolumePercent = Math.max(0, Math.min(100, previousPercent + (direction === 'up' ? 1 : -1)))
     volumePercentRef.current = nextVolumePercent
     setVolumePercent(nextVolumePercent)
     setActiveVolumeButton(direction)
@@ -854,29 +980,100 @@ export function DeviceControlCardContent({
     volumeFeedbackTimerRef.current = setTimeout(() => setActiveVolumeButton(null), 1200)
 
     const volumeLevel = nextVolumePercent / 100
-    console.log(`[SmartHome] handleVolumeChange ${direction} -> ${nextVolumePercent}% device=${volumeDevice.id}`)
-    
-    // Try volume_set first for precise 1% control
-    let result = await executeService('media_player', 'volume_set', { entity_id: volumeDevice.id, volume_level: volumeLevel })
-    console.log('[SmartHome] handleVolumeChange volume_set result:', JSON.stringify(result))
-    
-    // If volume_set failed, fall back to volume_up/volume_down (coarser but works)
-    if (result && result.ok === false) {
-      const service = direction === 'up' ? 'volume_up' : 'volume_down'
-      console.log('[SmartHome] handleVolumeChange: volume_set failed, trying', service)
-      result = await executeService('media_player', service, { entity_id: volumeDevice.id })
-      console.log('[SmartHome] handleVolumeChange fallback result:', JSON.stringify(result))
+    const task = volumeQueueRef.current.then(async () => {
+      let result: any
+      try {
+        // Try volume_set first for precise 1% control
+        result = await executeService('media_player', 'volume_set', { entity_id: volumeDevice.id, volume_level: volumeLevel })
+        // If volume_set failed, fall back to volume_up/volume_down (coarser but works)
+        if (commandFailed(result)) {
+          const service = direction === 'up' ? 'volume_up' : 'volume_down'
+          result = await executeService('media_player', service, { entity_id: volumeDevice.id })
+        }
+      } catch (err) {
+        console.warn('[SmartHome] volume_command_failed', err)
+        result = { ok: false }
+      }
+
+      if (commandFailed(result)) {
+        if (volumePercentRef.current === nextVolumePercent) {
+          volumePercentRef.current = previousPercent
+          setVolumePercent(previousPercent)
+        }
+        setControlError(t('errors.commandFailed'))
+      }
+    })
+    volumeQueueRef.current = task.catch((err) => {
+      console.warn('[SmartHome] volume_queue_failed', err)
+    })
+    await task
+  }
+
+  const handlePlayPause = async () => {
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return
     }
-    
-    // If all commands failed, revert the optimistic UI update
-    if (result && result.ok === false) {
-      const revertedVolume = volumePercentRef.current - (direction === 'up' ? 1 : -1)
-      volumePercentRef.current = Math.max(0, Math.min(100, revertedVolume))
-      setVolumePercent(volumePercentRef.current)
+    const previous = isPlaying
+    const next = !previous
+    setIsPlaying(next)
+    const ok = await handleSendRemoteCommand(next ? 'PLAY' : 'PAUSE')
+    if (!ok) {
+      setIsPlaying(previous)
+      setControlError(t('errors.commandFailed'))
     }
   }
 
-  const currentDynamicIcon = getDynamicSvgIcon(device, 20, '#ffffff')
+  const handleMuteToggle = async () => {
+    if (!isOnline) {
+      setControlError(t('errors.serverUnavailable'))
+      return
+    }
+    setControlError(null)
+    const previous = isMuted
+    const next = !previous
+    setIsMuted(next)
+    try {
+      const res = await executeService('media_player', 'volume_mute', {
+        entity_id: volumeDevice.id,
+        is_volume_muted: next
+      })
+      if (commandFailed(res)) {
+        setIsMuted(previous)
+        setControlError(t('errors.commandFailed'))
+      }
+    } catch (err) {
+      console.warn('[SmartHome] volume_mute_failed', err)
+      setIsMuted(previous)
+      setControlError(t('errors.commandFailed'))
+    }
+  }
+
+  const runRemoteCommand = async (command: string) => {
+    const ok = await handleSendRemoteCommand(command)
+    if (!ok) setControlError(t('errors.commandFailed'))
+  }
+
+  const currentDynamicIcon = getDynamicSvgIcon(device, 20)
+  const staleStatus = !isOnline
+    ? t('status.reconnecting')
+    : sseStatus === 'reconnecting' || sseStatus === 'connecting'
+      ? t('status.stale')
+      : ''
+  const banners = (
+    <>
+      {staleStatus && (
+        <div className="sh-inline-status" role="status">
+          {staleStatus}
+        </div>
+      )}
+      {controlError && (
+        <div className="sh-inline-error" role="alert">
+          {controlError}
+        </div>
+      )}
+    </>
+  )
 
   if (device.domain === 'remote' || device.domain === 'media_player') {
     const rawSources = (device.attributes?.source_list as string[]) || (currentDevice.attributes?.source_list as string[])
@@ -891,6 +1088,7 @@ export function DeviceControlCardContent({
     return (
       <div className="sh-modal-detail" style={isOverlay ? { WebkitAppRegion: 'drag' } as any : undefined}>
         <button
+          type="button"
           className="sh-modal-close-btn"
           title={t('actions.close')}
           aria-label={t('actions.close')}
@@ -902,6 +1100,7 @@ export function DeviceControlCardContent({
         >
           ✕
         </button>
+        {banners}
         <div className="sh-modal-remote-content">
           <div className="sh-remote-header">
             <span className="sh-remote-pill-tag">{t('remote.smartRemote')}</span>
@@ -910,28 +1109,44 @@ export function DeviceControlCardContent({
           </div>
 
           <div className="sh-dpad-ring" style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
-            <button className="sh-dpad-btn up" title={t('remote.navUp')} aria-label={t('remote.navUp')} onClick={() => handleSendRemoteCommand('UP')}>▲</button>
-            <button className="sh-dpad-btn down" title={t('remote.navDown')} aria-label={t('remote.navDown')} onClick={() => handleSendRemoteCommand('DOWN')}>▼</button>
-            <button className="sh-dpad-btn left" title={t('remote.navLeft')} aria-label={t('remote.navLeft')} onClick={() => handleSendRemoteCommand('LEFT')}>◀</button>
-            <button className="sh-dpad-btn right" title={t('remote.navRight')} aria-label={t('remote.navRight')} onClick={() => handleSendRemoteCommand('RIGHT')}>▶</button>
-            <button className="sh-dpad-center" title={t('remote.confirm')} aria-label={t('remote.confirm')} onClick={() => handleSendRemoteCommand('ENTER')}>OK</button>
+            <button type="button" disabled={!isOnline} className="sh-dpad-btn up" title={t('remote.navUp')} aria-label={t('remote.navUp')} onClick={() => void runRemoteCommand('UP')}>▲</button>
+            <button type="button" disabled={!isOnline} className="sh-dpad-btn down" title={t('remote.navDown')} aria-label={t('remote.navDown')} onClick={() => void runRemoteCommand('DOWN')}>▼</button>
+            <button type="button" disabled={!isOnline} className="sh-dpad-btn left" title={t('remote.navLeft')} aria-label={t('remote.navLeft')} onClick={() => void runRemoteCommand('LEFT')}>◀</button>
+            <button type="button" disabled={!isOnline} className="sh-dpad-btn right" title={t('remote.navRight')} aria-label={t('remote.navRight')} onClick={() => void runRemoteCommand('RIGHT')}>▶</button>
+            <button type="button" disabled={!isOnline} className="sh-dpad-center" title={t('remote.confirm')} aria-label={t('remote.confirm')} onClick={() => void runRemoteCommand('ENTER')}>OK</button>
           </div>
 
           <div className="sh-remote-actions-row" style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
-            <button className="sh-remote-action-btn" title={t('remote.back')} aria-label={t('remote.back')} onClick={() => handleSendRemoteCommand('BACK')}>
+            <button type="button" disabled={!isOnline} className="sh-remote-action-btn" title={t('remote.back')} aria-label={t('remote.back')} onClick={() => void runRemoteCommand('BACK')}>
               <SvgBack size={18} />
             </button>
-            <button className="sh-remote-action-btn" title={t('remote.home')} aria-label={t('remote.home')} onClick={() => handleSendRemoteCommand('HOME')}>
+            <button type="button" disabled={!isOnline} className="sh-remote-action-btn" title={t('remote.home')} aria-label={t('remote.home')} onClick={() => void runRemoteCommand('HOME')}>
               <SvgHome size={18} />
             </button>
-            <button className={`sh-remote-action-btn ${showInputSelector ? 'active' : ''}`} title={t('remote.inputs')} aria-label={t('remote.inputs')} onClick={() => setShowInputSelector(!showInputSelector)}>
+            <button
+              type="button"
+              disabled={!isOnline}
+              aria-expanded={showInputSelector}
+              className={`sh-remote-action-btn ${showInputSelector ? 'active' : ''}`}
+              title={t('remote.inputs')}
+              aria-label={t('remote.inputs')}
+              onClick={() => setShowInputSelector(!showInputSelector)}
+            >
               <SvgTv size={18} />
             </button>
-            <button className="sh-remote-action-btn youtube-pill" title={t('remote.youtube')} aria-label={t('remote.youtube')} onClick={() => handleSendRemoteCommand('YOUTUBE')}>
+            <button type="button" disabled={!isOnline} className="sh-remote-action-btn youtube-pill" title={t('remote.youtube')} aria-label={t('remote.youtube')} onClick={() => void runRemoteCommand('YOUTUBE')}>
               <SvgYoutube />
             </button>
-            <button className={`sh-remote-action-btn power ${isOn ? 'active' : ''}`} title={isOn ? t('remote.powerOff') : t('remote.powerOn')} aria-label={isOn ? t('remote.powerOff') : t('remote.powerOn')} onClick={handleToggle}>
-              <SvgPower size={18} color="#ffffff" />
+            <button
+              type="button"
+              disabled={!isOnline}
+              aria-pressed={isOn}
+              className={`sh-remote-action-btn power ${isOn ? 'active' : ''}`}
+              title={isOn ? t('remote.powerOff') : t('remote.powerOn')}
+              aria-label={isOn ? t('remote.powerOff') : t('remote.powerOn')}
+              onClick={() => void handleToggle()}
+            >
+              <SvgPower size={18} />
             </button>
           </div>
 
@@ -939,7 +1154,15 @@ export function DeviceControlCardContent({
             <div className="sh-input-selector-popover" style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
               <div className="sh-input-grid">
                 {inputSources.map((src) => (
-                  <button key={src} className="sh-input-chip" title={t('remote.switchToInput', { src })} aria-label={t('remote.switchToInput', { src })} onClick={() => handleSelectSource(src)}>
+                  <button
+                    type="button"
+                    disabled={!isOnline}
+                    key={src}
+                    className="sh-input-chip"
+                    title={t('remote.switchToInput', { src })}
+                    aria-label={t('remote.switchToInput', { src })}
+                    onClick={() => void handleSelectSource(src)}
+                  >
                     <SvgTv size={14} /> {src}
                   </button>
                 ))}
@@ -948,34 +1171,34 @@ export function DeviceControlCardContent({
           )}
 
           <div className="sh-remote-media-row" style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
-            <button className="sh-remote-icon-btn" title={t('remote.prev')} aria-label={t('remote.prev')} onClick={() => handleSendRemoteCommand('PREV')}>
+            <button type="button" disabled={!isOnline} className="sh-remote-icon-btn" title={t('remote.prev')} aria-label={t('remote.prev')} onClick={() => void runRemoteCommand('PREV')}>
               <SvgPrev size={18} />
             </button>
             <button
+              type="button"
+              disabled={!isOnline}
+              aria-pressed={isPlaying}
               className="sh-remote-icon-btn main"
               title={isPlaying ? t('remote.pause') : t('remote.play')}
               aria-label={isPlaying ? t('remote.pause') : t('remote.play')}
-              onClick={() => {
-                setIsPlaying(!isPlaying)
-                handleSendRemoteCommand(isPlaying ? 'PAUSE' : 'PLAY')
-              }}
+              onClick={() => void handlePlayPause()}
             >
-              {isPlaying ? <SvgPause size={18} color="#ffffff" /> : <SvgPlay size={18} color="#ffffff" />}
+              {isPlaying ? <SvgPause size={18} /> : <SvgPlay size={18} />}
             </button>
-            <button className="sh-remote-icon-btn" title={t('remote.next')} aria-label={t('remote.next')} onClick={() => handleSendRemoteCommand('NEXT')}>
+            <button type="button" disabled={!isOnline} className="sh-remote-icon-btn" title={t('remote.next')} aria-label={t('remote.next')} onClick={() => void runRemoteCommand('NEXT')}>
               <SvgNext size={18} />
             </button>
           </div>
 
           <div className="sh-remote-vol-row" style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
             <button
+              type="button"
+              disabled={!isOnline}
+              aria-pressed={isMuted}
               className="sh-remote-icon-btn"
               title={isMuted ? t('remote.unmute') : t('remote.mute')}
               aria-label={isMuted ? t('remote.unmute') : t('remote.mute')}
-              onClick={() => {
-                setIsMuted(!isMuted)
-                executeService('media_player', 'volume_mute', { entity_id: volumeDevice.id, is_volume_muted: !isMuted })
-              }}
+              onClick={() => void handleMuteToggle()}
             >
               {isMuted ? <SvgMuteStrikethrough size={18} /> : <SvgMute size={18} />}
             </button>
@@ -987,10 +1210,12 @@ export function DeviceControlCardContent({
                 {volumePercent}%
               </span>
               <button
+                type="button"
+                disabled={!isOnline}
                 className="sh-remote-icon-btn"
                 title={t('remote.volDown')}
                 aria-label={t('remote.volDown')}
-                onClick={() => handleVolumeChange('down')}
+                onClick={() => void handleVolumeChange('down')}
               >
                 <SvgVolDown size={18} />
               </button>
@@ -1003,10 +1228,12 @@ export function DeviceControlCardContent({
                 {volumePercent}%
               </span>
               <button
+                type="button"
+                disabled={!isOnline}
                 className="sh-remote-icon-btn"
                 title={t('remote.volUp')}
                 aria-label={t('remote.volUp')}
-                onClick={() => handleVolumeChange('up')}
+                onClick={() => void handleVolumeChange('up')}
               >
                 <SvgVolUp size={18} />
               </button>
@@ -1018,10 +1245,40 @@ export function DeviceControlCardContent({
   }
 
   if (device.domain === 'light') {
+    const brightnessSliderKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!isOnline) return
+      let next = brightness
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') next = Math.min(100, brightness + 5)
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') next = Math.max(0, brightness - 5)
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = 100
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+      handleBrightnessChange(next)
+      brightnessThrottle.flush()
+    }
+    const tempSliderKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!isOnline) return
+      let next = tempPct
+      if (e.key === 'ArrowUp' || e.key === 'ArrowRight') next = Math.min(100, tempPct + 5)
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') next = Math.max(0, tempPct - 5)
+      else if (e.key === 'Home') next = 0
+      else if (e.key === 'End') next = 100
+      else return
+      e.preventDefault()
+      e.stopPropagation()
+      handleTempSliderChange(next)
+      tempThrottle.flush()
+    }
+
     return (
       <div className="sh-modal-detail" style={isOverlay ? { WebkitAppRegion: 'drag' } as any : undefined}>
         <button
+          type="button"
           className="sh-modal-close-btn"
+          title={t('actions.close')}
+          aria-label={t('actions.close')}
           onClick={(e) => {
             e.stopPropagation()
             if (onClose) onClose()
@@ -1030,11 +1287,12 @@ export function DeviceControlCardContent({
         >
           ✕
         </button>
-        <div style={{ textAlign: 'center', marginBottom: '16px' }}>
-          <span style={{ fontSize: '12px', textTransform: 'uppercase', color: '#38bdf8', fontWeight: 700, letterSpacing: '0.5px' }}>
+        {banners}
+        <div className="sh-detail-head">
+          <span className="sh-detail-room">
             {device.room || t('device.noRoom')}
           </span>
-          <h2 style={{ fontSize: '20px', fontWeight: 800, color: '#fff', margin: '4px 0 0' }}>{device.name}</h2>
+          <h2 className="sh-detail-title">{device.name}</h2>
         </div>
 
         <div className="sh-light-readout">{isOn ? `${brightness}%` : t('state.off')}</div>
@@ -1042,28 +1300,36 @@ export function DeviceControlCardContent({
 
         {activeTab === 'brightness' && (
           <div
-            className="sh-pill-slider-container"
+            className={`sh-pill-slider-container${!isOnline ? ' is-disabled' : ''}`}
             style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}
+            role="slider"
+            tabIndex={isOnline ? 0 : -1}
+            aria-label={t('control.brightness')}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={brightness}
+            aria-valuetext={`${brightness}%`}
+            aria-disabled={!isOnline || undefined}
+            onKeyDown={brightnessSliderKeyDown}
             onPointerDown={(e) => {
+              if (!isOnline) return
               startSliderDrag(e, brightnessDraggingRef)
               handleBrightnessChange(pctFromPointer(e))
             }}
             onPointerMove={(e) => {
-              if (!brightnessDraggingRef.current) return
+              if (!isOnline || !brightnessDraggingRef.current) return
               handleBrightnessChange(pctFromPointer(e))
             }}
             onPointerUp={(e) => {
+              if (!isOnline) return
               handleBrightnessChange(pctFromPointer(e))
               endSliderDrag(e, brightnessDraggingRef, brightnessThrottle.flush)
             }}
             onPointerCancel={(e) => endSliderDrag(e, brightnessDraggingRef, brightnessThrottle.flush)}
           >
             <div
-              className="sh-pill-slider-fill"
-              style={{
-                height: `${brightness}%`,
-                background: isOn ? 'linear-gradient(to top, #f59e0b, #fbbf24)' : '#334155'
-              }}
+              className={`sh-pill-slider-fill ${isOn ? 'sh-pill-slider-fill--brightness-on' : 'sh-pill-slider-fill--brightness-off'}`}
+              style={{ height: `${brightness}%` }}
             >
               <div className="sh-pill-handle" />
             </div>
@@ -1072,15 +1338,25 @@ export function DeviceControlCardContent({
 
         {activeTab === 'color' && (
           <div style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}>
-            <ColorWheelPicker selectedHex={selectedRgbHex} onChange={handleColorChange} onCommit={colorThrottle.flush} />
+            <ColorWheelPicker
+              selectedHex={selectedRgbHex}
+              onChange={handleColorChange}
+              onCommit={colorThrottle.flush}
+              disabled={!isOnline}
+              ariaLabel={t('control.color')}
+            />
             <div className="sh-color-grid">
               {COLOR_PRESETS.map((preset) => (
                 <button
+                  type="button"
+                  disabled={!isOnline}
                   key={preset.key}
                   className="sh-color-circle"
                   style={{ background: preset.color }}
                   onClick={() => handleColorChange(preset.rgb as [number, number, number], preset.color)}
                   title={t(preset.key)}
+                  aria-label={t(preset.key)}
+                  aria-pressed={selectedRgbHex.toLowerCase() === preset.color.toLowerCase()}
                 />
               ))}
             </div>
@@ -1089,28 +1365,36 @@ export function DeviceControlCardContent({
 
         {activeTab === 'temp' && (
           <div
-            className="sh-pill-slider-container"
+            className={`sh-pill-slider-container${!isOnline ? ' is-disabled' : ''}`}
             style={isOverlay ? { WebkitAppRegion: 'no-drag' } as any : undefined}
+            role="slider"
+            tabIndex={isOnline ? 0 : -1}
+            aria-label={t('control.temperature')}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={tempPct}
+            aria-valuetext={`${tempPct}%`}
+            aria-disabled={!isOnline || undefined}
+            onKeyDown={tempSliderKeyDown}
             onPointerDown={(e) => {
+              if (!isOnline) return
               startSliderDrag(e, tempDraggingRef)
               handleTempSliderChange(pctFromPointer(e))
             }}
             onPointerMove={(e) => {
-              if (!tempDraggingRef.current) return
+              if (!isOnline || !tempDraggingRef.current) return
               handleTempSliderChange(pctFromPointer(e))
             }}
             onPointerUp={(e) => {
+              if (!isOnline) return
               handleTempSliderChange(pctFromPointer(e))
               endSliderDrag(e, tempDraggingRef, tempThrottle.flush)
             }}
             onPointerCancel={(e) => endSliderDrag(e, tempDraggingRef, tempThrottle.flush)}
           >
             <div
-              className="sh-pill-slider-fill"
-              style={{
-                height: `${tempPct}%`,
-                background: 'linear-gradient(to top, #ffffff 0%, #ffdfb8 40%, #ff8c00 100%)'
-              }}
+              className="sh-pill-slider-fill sh-pill-slider-fill--temp"
+              style={{ height: `${tempPct}%` }}
             >
               <div className="sh-pill-handle" />
             </div>
@@ -1119,34 +1403,43 @@ export function DeviceControlCardContent({
 
         <div className="sh-light-ctrl-bar" style={isOverlay ? { WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any : undefined}>
           <button
+            type="button"
             className={`sh-light-ctrl-btn ${activeTab === 'brightness' ? 'active' : ''}`}
             onClick={() => setActiveTab('brightness')}
+            aria-label={t('control.brightness')}
+            aria-pressed={activeTab === 'brightness'}
             style={{ WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any}
           >
             <SvgSun size={20} />
           </button>
           <button
+            type="button"
             className={`sh-light-ctrl-btn ${activeTab === 'color' ? 'active' : ''}`}
             onClick={() => setActiveTab('color')}
+            aria-label={t('control.color')}
+            aria-pressed={activeTab === 'color'}
             style={{ WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any}
           >
             <SvgColorWheel size={22} />
           </button>
           <button
+            type="button"
             className={`sh-light-ctrl-btn ${activeTab === 'temp' ? 'active' : ''}`}
             onClick={() => setActiveTab('temp')}
+            aria-label={t('control.temperature')}
+            aria-pressed={activeTab === 'temp'}
             style={{ WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any}
           >
             <SvgTemp size={22} />
           </button>
           <button
-            className={`sh-light-ctrl-btn ${isOn ? 'active' : ''}`}
-            onClick={handleToggle}
-            style={{
-              WebkitAppRegion: 'no-drag',
-              pointerEvents: 'auto',
-              ...(isOn ? { background: '#ef4444', color: '#fff' } : {})
-            } as any}
+            type="button"
+            disabled={!isOnline}
+            className={`sh-light-ctrl-btn sh-light-ctrl-btn--power ${isOn ? 'active' : ''}`}
+            onClick={() => void handleToggle()}
+            aria-label={isOn ? t('device.turnOff') : t('device.turnOn')}
+            aria-pressed={isOn}
+            style={{ WebkitAppRegion: 'no-drag', pointerEvents: 'auto' } as any}
           >
             <SvgPower size={20} />
           </button>
@@ -1158,7 +1451,10 @@ export function DeviceControlCardContent({
   return (
     <div className="sh-modal-detail" style={isOverlay ? { WebkitAppRegion: 'drag' } as any : undefined}>
       <button
+        type="button"
         className="sh-modal-close-btn"
+        title={t('actions.close')}
+        aria-label={t('actions.close')}
         onClick={(e) => {
           e.stopPropagation()
           if (onClose) onClose()
@@ -1167,51 +1463,54 @@ export function DeviceControlCardContent({
       >
         ✕
       </button>
+      {banners}
 
-      <div style={{ textAlign: 'center', marginBottom: '24px' }}>
-        <div className="sh-icon" style={{ width: '60px', height: '60px', borderRadius: '18px', margin: '0 auto 12px', fontSize: '28px' }}>
+      <div className="sh-detail-head">
+        <div className="sh-icon sh-detail-icon">
           {currentDynamicIcon}
         </div>
-        <h2 style={{ fontSize: '22px', fontWeight: 800, color: '#fff', margin: '0 0 4px' }}>{device.name}</h2>
-        <p style={{ fontSize: '13px', color: '#94a3b8', margin: 0 }}>
+        <h2 className="sh-detail-title">{device.name}</h2>
+        <p className="sh-detail-sub">
           {device.room ? `${device.room} • ` : ''}{getDomainLabel(device.domain, t)}
         </p>
       </div>
 
-      <div style={{ background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '20px', padding: '20px', marginBottom: '24px' }}>
-        <div style={{ display: 'flex', justify: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: 500 }}>{t('device.status')}</span>
-          <span style={{ fontSize: '13px', fontWeight: 700, color: isOn ? '#34d399' : '#f87171' }}>
+      <div className="sh-detail-status-card">
+        <div className="sh-detail-status-row">
+          <span className="sh-detail-status-label">{t('device.status')}</span>
+          <span className={`sh-detail-status-value ${isOn ? 'is-on' : 'is-off'}`}>
             {isOn ? t('device.statusOn') : t('device.statusOff')}
           </span>
         </div>
         {device.state?.temperature != null && (
-          <div style={{ display: 'flex', justify: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '13px', color: '#94a3b8' }}>{t('control.temperature')}</span>
-            <span style={{ fontSize: '14px', fontWeight: 700, color: '#38bdf8' }}>{device.state.temperature}°C</span>
+          <div className="sh-detail-status-row">
+            <span className="sh-detail-status-label">{t('control.temperature')}</span>
+            <span className="sh-detail-status-value is-accent">{device.state.temperature}°C</span>
           </div>
         )}
         {device.state?.humidity != null && (
-          <div style={{ display: 'flex', justify: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '13px', color: '#94a3b8' }}>{t('device.humidity')}</span>
-            <span style={{ fontSize: '14px', fontWeight: 700, color: '#38bdf8' }}>{device.state.humidity}%</span>
+          <div className="sh-detail-status-row">
+            <span className="sh-detail-status-label">{t('device.humidity')}</span>
+            <span className="sh-detail-status-value is-accent">{device.state.humidity}%</span>
           </div>
         )}
         {device.state?.value && (
-          <div style={{ display: 'flex', justify: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '13px', color: '#94a3b8' }}>{t('device.value')}</span>
-            <span style={{ fontSize: '14px', fontWeight: 700, color: '#f8fafc' }}>{device.state.value} {device.state.unit || ''}</span>
+          <div className="sh-detail-status-row">
+            <span className="sh-detail-status-label">{t('device.value')}</span>
+            <span className="sh-detail-status-value">{device.state.value} {device.state.unit || ''}</span>
           </div>
         )}
       </div>
 
       {CONTROLLABLE_DOMAINS.includes(device.domain) && (
         <button
-          className="sh-btn-primary"
-          style={{ width: '100%', justifyContent: 'center', padding: '14px 20px', fontSize: '15px' }}
-          onClick={handleToggle}
+          type="button"
+          className="sh-btn-primary sh-detail-power-btn"
+          disabled={!isOnline}
+          aria-pressed={isOn}
+          onClick={() => void handleToggle()}
         >
-          <SvgPower size={18} color="#ffffff" />
+          <SvgPower size={18} />
           {isOn ? t('device.turnOff') : t('device.turnOn')}
         </button>
       )}

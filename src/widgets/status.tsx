@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { translateSh, useSmartHomeI18n } from '../i18n/index'
+import { SmartHomeI18nProvider, translateSh, useSmartHomeI18n } from '../i18n/index'
 import type { WidgetProps } from './types'
 import { isOnState, useStatusWidget } from './hooks/useStatusWidget'
 import { stateLabel } from './stateLabel'
@@ -11,29 +11,40 @@ import {
 } from './statusCustomization'
 import { WidgetLoading, WidgetState } from './components/WidgetState'
 
-export default function SmarthomeStatusWidget({
+function StatusWidgetInner({
   config,
-  isEditing = false
+  isEditing = false,
+  size
 }: WidgetProps<StatusConfig>): JSX.Element {
   const { t } = useSmartHomeI18n()
-  const { loading, error, devices } = useStatusWidget(isEditing)
+  const { loading, error, devices, isOnline, stale } = useStatusWidget(isEditing)
   const onlyOn = config?.onlyOn === true
   const limit = resolveStatusLimit(config)
+  const sizeLimit = size === 'compact_1x1' ? 1 : size === 'compact_2x1' ? 2 : limit
+  const visibleLimit = Math.max(1, Math.min(limit, sizeLimit))
 
   if (loading) return <WidgetLoading message={t('widget.status.loading')} />
   if (error) return <WidgetState title={t('widget.status.title')} message={error} />
 
   const onCount = devices.filter((device) => isOnState(device.state)).length
-  const visible = devices
-    .filter((device) => !onlyOn || isOnState(device.state))
-    .slice(0, limit)
+  const filteredDevices = devices.filter((device) => !onlyOn || isOnState(device.state))
+  const visible = filteredDevices.slice(0, visibleLimit)
+  const overflow = Math.max(0, filteredDevices.length - visible.length)
+  const staleLabel = !isOnline ? t('status.reconnecting') : stale ? t('status.stale') : ''
 
   return (
     <div className="w-full h-full flex flex-col min-h-0 overflow-hidden p-3 gap-2 smarthome-widget-container">
       <div className={`flex items-center justify-between shrink-0 widget-header-row ${isEditing ? 'pr-14' : ''}`}>
         <span className="text-xs font-bold text-text truncate">{t('widget.status.title')}</span>
-        <span className="text-[11px] text-text-muted shrink-0">
-          {onCount} / {devices.length}
+        <span className="flex items-center gap-2 shrink-0">
+          {staleLabel && (
+            <span className="text-[9px] font-semibold uppercase tracking-wide text-text-muted" role="status">
+              {staleLabel}
+            </span>
+          )}
+          <span className="text-[11px] text-text-muted">
+            {onCount} / {devices.length}
+          </span>
         </span>
       </div>
       {devices.length === 0 ? (
@@ -51,26 +62,43 @@ export default function SmarthomeStatusWidget({
               </span>
             </div>
           ))}
+          {overflow > 0 && (
+            <span className="text-[10px] text-text-muted text-right">{t('widget.overflow', { count: overflow })}</span>
+          )}
         </div>
       )}
     </div>
   )
 }
 
+export default function SmarthomeStatusWidget(props: WidgetProps<StatusConfig>): JSX.Element {
+  return (
+    <SmartHomeI18nProvider>
+      <StatusWidgetInner {...props} />
+    </SmartHomeI18nProvider>
+  )
+}
+
 SmarthomeStatusWidget.customization = {
   isCustomized: (config?: Record<string, unknown>) => isStatusConfigCustomized(config),
-  title: translateSh('widget.status.customizeTitle'),
+  get title() {
+    return translateSh('widget.status.customizeTitle')
+  },
   defaults: {},
   options: [
     {
       key: 'onlyOn',
       kind: 'toggle',
-      label: translateSh('widget.status.onlyOn')
+      get label() {
+        return translateSh('widget.status.onlyOn')
+      }
     },
     {
       key: 'limit',
       kind: 'select',
-      label: translateSh('widget.status.limit'),
+      get label() {
+        return translateSh('widget.status.limit')
+      },
       options: STATUS_LIMIT_CHOICES.map((value) => ({ value, label: value }))
     }
   ]

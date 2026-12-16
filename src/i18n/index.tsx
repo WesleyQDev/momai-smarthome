@@ -29,31 +29,42 @@ function resolveBaseLocale(navLang: string): string {
   return DEFAULT_LOCALE
 }
 
-function getInitialLocale(): string {
+function normalizeLocale(candidate?: string | null): string {
+  if (!candidate) return ''
+  if (dictionaries[candidate]) return candidate
+  return resolveBaseLocale(candidate)
+}
+
+let activeLocale: string | null = null
+
+export function setCurrentLocale(locale: string): string {
+  const normalized = normalizeLocale(locale) || DEFAULT_LOCALE
+  activeLocale = normalized
+  return normalized
+}
+
+/** Single source of truth for the active locale. */
+export function getCurrentLocale(): string {
   try {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('momai_locale')
-      if (saved && dictionaries[saved]) return saved
-      if (saved) return resolveBaseLocale(saved)
-      const navLang = navigator?.language || ''
-      if (navLang) return resolveBaseLocale(navLang)
+      const hostLocale = (window as any)?.__MOMAI_LOCALE__
+      if (hostLocale) return normalizeLocale(String(hostLocale)) || DEFAULT_LOCALE
     }
-  } catch {}
-  return DEFAULT_LOCALE
+    if (activeLocale) return activeLocale
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('momai_locale')
+      if (saved) return normalizeLocale(saved) || DEFAULT_LOCALE
+      const navLang = navigator?.language || ''
+      if (navLang) return normalizeLocale(navLang) || DEFAULT_LOCALE
+    }
+  } catch (err) {
+    console.warn('[smarthome-i18n] locale_read_failed', err)
+  }
+  return activeLocale || DEFAULT_LOCALE
 }
 
 export function translateSh(key: string, vars?: Record<string, string | number>, lang?: string): string {
-  let locale = lang || DEFAULT_LOCALE
-  if (!lang) {
-    try {
-      if (typeof window !== 'undefined') {
-        const saved = (window as any)?.__MOMAI_LOCALE__ || localStorage.getItem('momai_locale')
-        if (saved && dictionaries[saved]) locale = saved
-        else if (saved) locale = resolveBaseLocale(saved)
-        else if (navigator?.language) locale = resolveBaseLocale(navigator.language)
-      }
-    } catch {}
-  }
+  const locale = lang ? (normalizeLocale(lang) || DEFAULT_LOCALE) : getCurrentLocale()
   const dict = dictionaries[locale] || dictionaries[DEFAULT_LOCALE] || {}
   let text = dict[key] || dictionaries[DEFAULT_LOCALE]?.[key] || key
   if (vars) {
@@ -77,16 +88,20 @@ const defaultContextValue: SmartHomeI18nContextValue = {
 const SmartHomeI18nContext = createContext<SmartHomeI18nContextValue>(defaultContextValue)
 
 export function SmartHomeI18nProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocale] = useState<string>(getInitialLocale)
+  const [locale, setLocale] = useState<string>(getCurrentLocale)
 
   useEffect(() => {
+    const applyLocale = (next: string) => {
+      const normalized = setCurrentLocale(next)
+      setLocale(normalized)
+    }
     const handler = (e: Event) => {
       const ce = e as CustomEvent<{ locale: string }>
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale))
+      if (ce?.detail?.locale) applyLocale(ce.detail.locale)
     }
     const storageHandler = (e: StorageEvent) => {
       if (e.key === 'momai_locale' && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue))
+        applyLocale(e.newValue)
       }
     }
     window.addEventListener('momai:locale-changed', handler)
@@ -113,38 +128,6 @@ export function SmartHomeI18nProvider({ children }: { children: React.ReactNode 
   )
 }
 
-export function useSmartHomeI18n() {
-  const ctx = useContext(SmartHomeI18nContext)
-  const [locale, setLocale] = useState<string>(getInitialLocale)
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const ce = e as CustomEvent<{ locale: string }>
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale))
-    }
-    const storageHandler = (e: StorageEvent) => {
-      if (e.key === 'momai_locale' && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue))
-      }
-    }
-    window.addEventListener('momai:locale-changed', handler)
-    window.addEventListener('storage', storageHandler)
-    return () => {
-      window.removeEventListener('momai:locale-changed', handler)
-      window.removeEventListener('storage', storageHandler)
-    }
-  }, [])
-
-  const standaloneT = useCallback(
-    (key: string, vars?: Record<string, string | number>): string => {
-      return translateSh(key, vars, locale)
-    },
-    [locale]
-  )
-
-  if (ctx && ctx !== defaultContextValue) {
-    return ctx
-  }
-
-  return { locale, t: standaloneT }
+export function useSmartHomeI18n(): SmartHomeI18nContextValue {
+  return useContext(SmartHomeI18nContext)
 }

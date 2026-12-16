@@ -57,8 +57,6 @@
   "device.closed": "Cerrado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduciendo",
   "device.paused": "Pausado",
   "device.online": "En línea",
@@ -230,5 +228,12 @@
   "widget.status.limit": "Máximo de dispositivos",
   "widget.toggles.title": "Accesos rápidos",
   "widget.toggles.loading": "Cargando accesos…",
-  "widget.toggles.needsSetup": "Añade de nuevo desde la Galería y elige dispositivos."
+  "widget.toggles.needsSetup": "Añade de nuevo desde la Galería y elige dispositivos.",
+  "errors.httpError": "Error en la solicitud (HTTP {status})",
+  "errors.commandFailed": "Error al ejecutar el comando",
+  "errors.loadFailed": "Error al cargar dispositivos",
+  "status.stale": "Desactualizado",
+  "widget.errors.loadFailed": "No se pudieron cargar los dispositivos.",
+  "widget.errors.commandFailed": "No se pudo ejecutar el comando.",
+  "widget.overflow": "+{count}"
 }

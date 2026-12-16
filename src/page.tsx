@@ -3,9 +3,11 @@ import { useExtensionVisibility } from 'momai:sdk'
 import iconPng from '../icon.png'
 import ContextMenu from './components/ContextMenu'
 import { DeviceControlCardContent } from './components/DeviceControlContent'
+import { ConnectionForm } from './components/ConnectionForm'
+import { useExtensionEvents } from './components/useExtensionEvents'
 import { SmartHomeStyles } from './styles'
 import { SmartHomeI18nProvider, useSmartHomeI18n } from './i18n'
-import { extFetch, getApiBaseUrl } from './shared/hostApi'
+import { extFetch } from './shared/hostApi'
 import {
   CONTROLLABLE_DOMAINS,
   DOMAIN_KEYS,
@@ -14,58 +16,24 @@ import {
 } from './shared/device'
 import {
   SvgHome,
-  SvgSmartHomeLogo,
-  SvgWifi,
   SvgLight,
-  SvgSwitch,
-  SvgFan,
-  SvgCover,
   SvgLock,
   SvgUnlock,
   SvgClimate,
   SvgSensor,
-  SvgBinarySensor,
   SvgTv,
-  SvgCamera,
-  SvgVacuum,
-  SvgScene,
-  SvgAutomation,
-  SvgAlarm,
   SvgSun,
   SvgMoon,
-  SvgWeather,
-  SvgRemote,
   SvgDrop,
-  SvgBattery,
-  SvgZap,
   SvgGauge,
-  SvgMotion,
-  SvgDoor,
-  SvgClock,
   SvgWind,
-  SvgAlert,
-  SvgSignal,
+  SvgClock,
+  SvgZap,
   SvgSunrise,
   SvgSunset,
-  SvgPlus,
-  SvgCheck,
-  SvgClose,
   SvgRefresh,
   SvgLogout,
   SvgPlay,
-  SvgPause,
-  SvgPrev,
-  SvgNext,
-  SvgMute,
-  SvgMuteStrikethrough,
-  SvgVolDown,
-  SvgVolUp,
-  SvgPower,
-  SvgBack,
-  SvgYoutube,
-  SvgEye,
-  SvgEyeOff,
-  getDomainSvgIcon,
   getDynamicSvgIcon,
   getWeatherSvgIcon
 } from './components/SvgIcons'
@@ -101,18 +69,18 @@ async function sendCommand(toolName: string, args: any = {}): Promise<any> {
 }
 
 const api: BackendApi = {
-  connectToHomeAssistant: (url, token, name) => sendCommand('connectToHomeAssistant', { url, token, name }),
-  getDevices: (connectionId?) => sendCommand('getDevices', { connectionId }).then((r: any) => (Array.isArray(r) ? r : r?.devices || [])),
-  syncDevices: (connectionId?) => sendCommand('syncDevices', { connectionId }).then((r: any) => (Array.isArray(r) ? r : r?.devices || [])),
-  turnOnDevice: (deviceId, providerType?, params?) => sendCommand('turnOnDevice', { deviceId, providerType, params }),
-  turnOffDevice: (deviceId, providerType?, params?) => sendCommand('turnOffDevice', { deviceId, providerType, params }),
-  setClimate: (deviceId, temperature, hvacMode, providerType?) => sendCommand('setClimate', { deviceId, temperature, hvacMode, providerType }),
-  callService: (domain, service, data, providerType) => sendCommand('callService', { domain, service, data, providerType: providerType || 'homeassistant' }),
-  listConnections: () => sendCommand('listConnections').then((r: any) => (Array.isArray(r) ? r : r?.connections || [])),
-  disconnectAll: () => sendCommand('disconnectAll'),
-  removeConnection: (connectionId) => sendCommand('removeConnection', { connectionId }),
-  getStatus: () => sendCommand('getStatus'),
-  getLastConnection: () => sendCommand('getLastConnection')
+  connectToHomeAssistant: (url, token, name) => sendCommand('connect_to_home_assistant', { url, token, name }),
+  getDevices: (connectionId?) => sendCommand('get_devices', { connectionId }).then((r: any) => (Array.isArray(r) ? r : r?.devices || [])),
+  syncDevices: (connectionId?) => sendCommand('sync_devices', { connectionId }).then((r: any) => (Array.isArray(r) ? r : r?.devices || [])),
+  turnOnDevice: (deviceId, providerType?, params?) => sendCommand('turn_on_device', { deviceId, providerType, params }),
+  turnOffDevice: (deviceId, providerType?, params?) => sendCommand('turn_off_device', { deviceId, providerType, params }),
+  setClimate: (deviceId, temperature, hvacMode, providerType?) => sendCommand('set_climate', { deviceId, temperature, hvacMode, providerType }),
+  callService: (domain, service, data, providerType) => sendCommand('call_service', { domain, service, data, providerType: providerType || 'homeassistant' }),
+  listConnections: () => sendCommand('list_connections').then((r: any) => (Array.isArray(r) ? r : r?.connections || [])),
+  disconnectAll: () => sendCommand('disconnect_all'),
+  removeConnection: (connectionId) => sendCommand('remove_connection', { connectionId }),
+  getStatus: () => sendCommand('get_status'),
+  getLastConnection: () => sendCommand('get_last_connection')
 }
 
 function deduplicateDevicesByName(rawDevices: Device[]): Device[] {
@@ -172,7 +140,9 @@ function formatEntityValue(value?: string | number | null, unit?: string, device
         const dateStr = d.toLocaleDateString([], { day: '2-digit', month: '2-digit' })
         return { primary: timeStr, secondary: dateStr }
       }
-    } catch {}
+    } catch (err) {
+      console.warn('[SmartHome] entity_value_parse_failed', err)
+    }
   }
 
   if (str === 'on' || str === 'home' || str === 'open') return { primary: 'device.active' }
@@ -213,14 +183,51 @@ function openDeviceOverlay(device: Device, allDevices: Device[]) {
       openOverlay(overlayPayload)
       return true
     } catch (err) {
-      console.warn('[SmartHome] Erro ao abrir overlay do dispositivo:', err)
+      console.warn('[SmartHome] overlay_open_failed', err)
     }
   }
   return false
 }
 
-function DeviceControlModal({ device, allDevices, onClose, onToggle }: { device: Device; allDevices: Device[]; onClose: () => void; onToggle: (d: Device) => void }) {
-  const isMediaOrRemote = device.domain === 'media_player' || device.domain === 'remote'
+function DeviceControlModal({
+  device,
+  allDevices,
+  onClose,
+  onToggle,
+  isOnline
+}: {
+  device: Device
+  allDevices: Device[]
+  onClose: () => void
+  onToggle: (d: Device) => void
+  isOnline: boolean
+}) {
+  const modalRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    const node = modalRef.current
+    const focusable = node?.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+    focusable?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        onCloseRef.current()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus()
+      }
+    }
+  }, [])
+
   return (
     <div
       className="sh-modal-overlay"
@@ -231,6 +238,11 @@ function DeviceControlModal({ device, allDevices, onClose, onToggle }: { device:
       }}
     >
       <div
+        ref={modalRef}
+        className="sh-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={device.name}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         style={{ width: '100%', maxWidth: '340px', display: 'flex', justifyContent: 'center', pointerEvents: 'auto' }}
@@ -240,6 +252,7 @@ function DeviceControlModal({ device, allDevices, onClose, onToggle }: { device:
           allDevices={allDevices}
           onClose={onClose}
           onToggle={onToggle}
+          isOnline={isOnline}
           callServiceApi={async (domain, service, serviceData, providerType) => {
             const winApi = (window as any).api || (window as any).momaiAPI
             if (typeof winApi?.callService === 'function') {
@@ -373,8 +386,8 @@ function SunWidget({ device }: { device: Device }) {
         >
           <defs>
             <linearGradient id="sh-sun-progress-gradient" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="#fbbf24" />
-              <stop offset="100%" stopColor="#f97316" />
+              <stop offset="0%" stopColor="var(--sh-widget-sun)" />
+              <stop offset="100%" stopColor="var(--sh-widget-sunset)" />
             </linearGradient>
           </defs>
           <path className="sh-sun-track" d={arcPath} />
@@ -511,743 +524,6 @@ const CACHE_CONNS_KEY = 'momaismarthome:connections'
 const CACHE_CONNECTED_KEY = 'momaismarthome:is_connected'
 const CACHE_HAS_SAVED_KEY = 'momaismarthome:has_saved_conn'
 
-const SH_TOOL_KEYS: Record<string, string> = {
-  send_message: 'tool.sendMessage',
-  control_device: 'tool.controlDevice',
-  set_light_color: 'tool.setLightColor',
-  control_tv_remote: 'tool.controlTV',
-  control_climate: 'tool.controlClimate',
-  call_ha_service: 'tool.haService',
-  list_devices: 'tool.listDevices',
-  query_device: 'tool.queryDevice',
-  capture_snapshot: 'tool.captureSnapshot',
-  start_monitoring: 'tool.startMonitoring',
-  list_contacts: 'tool.listContacts',
-  get_history: 'tool.getHistory'
-}
-
-const SH_PARAM_KEYS: Record<string, string> = {
-  contact: 'param.contact',
-  message: 'param.message',
-  image: 'param.image',
-  device_name: 'param.device',
-  action: 'param.action',
-  brightness: 'param.brightness',
-  color: 'param.color',
-  temperature: 'param.temperature',
-  domain: 'param.domain',
-  service: 'param.service',
-  data: 'param.data',
-  room: 'param.room',
-  cameraId: 'param.camera',
-  monitorId: 'param.monitor',
-  label: 'param.label'
-}
-
-const SH_PLACEHOLDERS = [
-  { token: '{deviceName}', labelKey: 'placeholder.deviceName' },
-  { token: '{deviceState}', labelKey: 'placeholder.deviceState' },
-  { token: '{deviceRoom}', labelKey: 'placeholder.deviceRoom' },
-  { token: '{entityId}', labelKey: 'placeholder.entityId' },
-  { token: '{event.imageDataUri}', labelKey: 'placeholder.image' }
-]
-
-const SH_ENTITY_PARAMS = new Set(['contact', 'device_name', 'cameraId', 'monitorId'])
-
-const SH_STATE_KEYS: Record<string, string> = {
-  on: 'state.on',
-  off: 'state.off'
-}
-
-interface ShWhen {
-  device?: string
-  room?: string
-  state?: string
-  domain?: string
-}
-
-interface ShAction {
-  id?: string
-  target: string
-  tool: string
-  args?: Record<string, unknown>
-  when?: ShWhen
-}
-interface ShParam {
-  type?: string
-  description?: string
-  default?: unknown
-  enum?: string[]
-}
-interface ShTool {
-  name: string
-  description?: string
-  parameters?: { properties?: Record<string, ShParam> } | null
-}
-interface ShExt {
-  id: string
-  name?: string
-  installed?: boolean
-  enabled?: boolean
-  tools?: ShTool[]
-}
-
-function shHumanize(key: string): string {
-  return key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-}
-
-function shFormatArgs(args?: Record<string, unknown>, t?: (key: string) => string): string {
-  if (!args) return ''
-  return Object.entries(args)
-    .filter(([, v]) => !(typeof v === 'string' && !v.trim()))
-    .map(([k, v]) => {
-      const val = v && typeof v === 'object' ? JSON.stringify(v) : String(v)
-      const label = t ? t(SH_PARAM_KEYS[k] || k) : shHumanize(k)
-      return `${label}: ${val}`
-    })
-    .join(' · ')
-}
-
-function shFormatWhen(when?: ShWhen, t?: (key: string) => string): string {
-  if (!when || !t) return ''
-  const parts: string[] = []
-  if (when.device?.trim()) parts.push(`${t('param.device')} ${when.device.trim()}`)
-  if (when.room?.trim()) parts.push(`${t('param.room')} ${when.room.trim()}`)
-  if (when.state?.trim()) parts.push(t(SH_STATE_KEYS[when.state.trim()] || when.state.trim()))
-  if (when.domain?.trim()) parts.push(`${t('param.domain')} ${when.domain.trim()}`)
-  return parts.join(', ')
-}
-
-// Ao editar uma ação, remove valores que são apenas um placeholder solto de
-// outro contexto (ex.: "{description}" ou "{event.imageDataUri}") salvos por
-// versões antigas, para o usuário ver o campo vazio e preencher de verdade.
-const SH_SOLO_PLACEHOLDER = /^\{[a-zA-Z0-9_.]+\}$/
-function cleanSavedArgs(args?: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(args || {})) {
-    if (typeof v === 'string' && SH_SOLO_PLACEHOLDER.test(v.trim())) continue
-    out[k] = v
-  }
-  return out
-}
-
-function AutomationsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t } = useSmartHomeI18n()
-  const [catalog, setCatalog] = useState<ShExt[]>([])
-  const [actions, setActions] = useState<ShAction[]>([])
-  const [loading, setLoading] = useState(true)
-  const [showDraft, setShowDraft] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
-  const [target, setTarget] = useState('')
-  const [tool, setTool] = useState('')
-  const [draftArgs, setDraftArgs] = useState<Record<string, unknown>>({})
-  const [draftWhen, setDraftWhen] = useState<ShWhen>({})
-
-  useEffect(() => {
-    if (!open) return
-    setLoading(true)
-    setShowDraft(false)
-    setEditingId(null)
-    setDraftWhen({})
-    setSaveState('idle')
-    Promise.all([
-      extFetch('/extensions'),
-      sendCommand('get_actions')
-    ])
-      .then(([cat, act]) => {
-        const installed = (cat || []).filter(
-          (e: ShExt) =>
-            e.installed !== false &&
-            e.enabled !== false &&
-            Array.isArray(e.tools) &&
-            e.tools.length > 0
-        )
-        setCatalog(installed)
-        setActions(act?.actions || [])
-        if (installed.length > 0) setTarget((prev) => prev || installed[0].id)
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [open])
-
-  const targetExt = catalog.find((e) => e.id === target)
-  const toolDef = targetExt?.tools?.find((t) => t.name === tool)
-  const props = toolDef?.parameters?.properties || {}
-
-  function selectTarget(next: string) {
-    setTarget(next)
-    const ext = catalog.find((e) => e.id === next)
-    const first =
-      ext?.tools?.find((t) => t.name !== 'get_actions' && t.name !== 'set_actions') || ext?.tools?.[0]
-    setTool(first?.name || '')
-    setDraftArgs(first ? defaultArgsFor(first) : {})
-  }
-
-  function selectTool(next: string) {
-    setTool(next)
-    setDraftArgs(defaultArgsFor(targetExt?.tools?.find((t) => t.name === next)))
-  }
-
-  function defaultArgsFor(def?: ShTool): Record<string, unknown> {
-    const out: Record<string, unknown> = {}
-    for (const [key, param] of Object.entries(def?.parameters?.properties || {})) {
-      const d = param && param.default
-      // Não pré-preenche placeholders {token} vindos do schema de outra
-      // extensão (ex.: {event.imageDataUri} do Vision no Smart Home).
-      out[key] = typeof d === 'string' && d.includes('{') ? '' : (d ?? '')
-    }
-    return out
-  }
-
-  function persist(next: ShAction[]) {
-    setActions(next)
-    setSaveState('saving')
-    sendCommand('set_actions', { actions: next })
-      .then(() => setSaveState('saved'))
-      .catch(() => setSaveState('error'))
-  }
-
-  function startEdit(a: ShAction) {
-    setEditingId(a.id || null)
-    setTarget(a.target)
-    setTool(a.tool)
-    setDraftArgs(cleanSavedArgs(a.args))
-    setDraftWhen(a.when ? { ...a.when } : {})
-    setShowDraft(true)
-  }
-
-  function cancelDraft() {
-    setShowDraft(false)
-    setEditingId(null)
-  }
-
-  function saveDraft() {
-    if (!target || !tool) return
-    const clean: Record<string, unknown> = {}
-    for (const [key, value] of Object.entries(draftArgs)) {
-      if (typeof value === 'string' && !value.trim()) continue
-      clean[key] = value
-    }
-    const cleanWhen: ShWhen = {}
-    for (const key of ['device', 'room', 'state', 'domain'] as const) {
-      const value = draftWhen[key]
-      if (typeof value === 'string' && value.trim()) cleanWhen[key] = value.trim()
-    }
-    const entry: ShAction = {
-      id: editingId || `act-${Date.now()}`,
-      target,
-      tool,
-      args: Object.keys(clean).length ? clean : undefined,
-      when: Object.keys(cleanWhen).length ? cleanWhen : undefined
-    }
-    const next = editingId
-      ? actions.map((a) => (a.id === editingId ? entry : a))
-      : [...actions, entry]
-    persist(next)
-    cancelDraft()
-  }
-
-  if (!open) return null
-
-  return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 200,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        background: 'rgba(0,0,0,0.7)',
-        backdropFilter: 'blur(4px)'
-      }}
-    >
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 480,
-          background: '#18181b',
-          border: '1px solid rgba(255,255,255,0.1)',
-          borderRadius: 16,
-          boxShadow: '0 20px 50px rgba(0,0,0,0.5)',
-          display: 'flex',
-          flexDirection: 'column',
-          maxHeight: '90vh',
-          overflow: 'hidden'
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '16px 20px',
-            borderBottom: '1px solid rgba(255,255,255,0.08)',
-            background: '#09090b'
-          }}
-        >
-          <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#fff' }}>{t('actions.title')}</h2>
-          <button
-            onClick={onClose}
-            style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', fontSize: 20 }}
-            aria-label={t('actions.close')}
-          >
-            ×
-          </button>
-        </div>
-
-        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto' }}>
-          <p style={{ margin: 0, fontSize: 12, color: '#a1a1aa' }}>
-            {t('actions.description')}
-          </p>
-
-          {loading ? (
-            <p style={{ margin: 0, fontSize: 12, color: '#71717a' }}>{t('status.loading')}</p>
-          ) : (
-            <>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: '#d4d4d8' }}>{t('actions.title')}</span>
-                <button
-                  onClick={showDraft ? cancelDraft : () => setShowDraft(true)}
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 500,
-                    color: '#34d399',
-                    background: 'transparent',
-                    border: '1px solid rgba(52,211,153,0.3)',
-                    borderRadius: 8,
-                    padding: '4px 10px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  {showDraft ? t('actions.cancel') : t('actions.addAction')}
-                </button>
-              </div>
-
-              {actions.length === 0 && !showDraft ? (
-                <p style={{ margin: 0, fontSize: 11, color: '#71717a' }}>
-                  {t('actions.noAutomation')}{' '}
-                  {SH_PLACEHOLDERS.map((p) => p.token).join(', ')}
-                </p>
-              ) : null}
-
-              {actions.map((a, i) => (
-                <div
-                  key={a.id || i}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: 12,
-                    padding: '8px 12px'
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 12, fontWeight: 500, color: '#f4f4f5' }}>
-                      {catalog.find((e) => e.id === a.target)?.name || a.target}
-                      <span style={{ color: '#a1a1aa' }}> / </span>
-                      {shHumanize(a.tool)}
-                    </div>
-                    {a.when && Object.keys(a.when).length > 0 ? (
-                      <div style={{ fontSize: 11, color: '#34d399', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {t('actions.when')} {shFormatWhen(a.when, t)}
-                      </div>
-                    ) : null}
-                    {a.args && Object.keys(a.args).length > 0 ? (
-                      <div style={{ fontSize: 11, color: '#71717a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {shFormatArgs(a.args, t)}
-                      </div>
-                    ) : null}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <button
-                      onClick={() => startEdit(a)}
-                      title={t('actions.edit')}
-                      aria-label={t('actions.edit')}
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        color: '#71717a',
-                        cursor: 'pointer',
-                        fontSize: 13,
-                        padding: '4px',
-                        display: 'flex'
-                      }}
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                      </svg>
-                    </button>
-                    <button
-                      onClick={() => persist(actions.filter((_, j) => j !== i))}
-                      style={{ background: 'transparent', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: 14 }}
-                      aria-label={t('actions.remove')}
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {showDraft ? (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 12,
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: 12,
-                    padding: 12
-                  }}
-                >
-                  <div>
-                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                      {t('actions.trigger')}
-                    </label>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                          {t('actions.device')}
-                        </label>
-                        <ShSearchableInput
-                          target="momai-smarthome"
-                          paramKey="device_name"
-                          value={draftWhen.device ?? ''}
-                          onChange={(v) => setDraftWhen((d) => ({ ...d, device: v }))}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                          {t('actions.room')}
-                        </label>
-                        <input
-                          type="text"
-                          value={draftWhen.room ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, room: e.target.value }))}
-                          placeholder={t('actions.anyRoom')}
-                          style={shInputStyle}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                          {t('actions.state')}
-                        </label>
-                        <select
-                          value={draftWhen.state ?? ''}
-                          onChange={(e) => setDraftWhen((d) => ({ ...d, state: e.target.value }))}
-                          style={shSelectStyle}
-                        >
-                          <option value="">{t('actions.anyState')}</option>
-                          <option value="on">{t('state.on')} (on)</option>
-                          <option value="off">{t('state.off')} (off)</option>
-                        </select>
-                      </div>
-                      <p style={{ margin: 0, fontSize: 10, color: '#71717a' }}>
-                        {t('actions.anyStateHint')}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                      {t('actions.targetExt')}
-                    </label>
-                    <select
-                      value={target}
-                      onChange={(e) => selectTarget(e.target.value)}
-                      style={shSelectStyle}
-                    >
-                      {catalog.length === 0 ? <option value="">{t('actions.noExtension')}</option> : null}
-                      {catalog.map((ext) => (
-                        <option key={ext.id} value={ext.id}>
-                          {ext.name || ext.id}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {toolDef ? (
-                    <>
-                      <div>
-                        <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>{t('actions.actionLabel')}</label>
-                        <select
-                          value={tool}
-                          onChange={(e) => selectTool(e.target.value)}
-                          style={shSelectStyle}
-                        >
-                          {targetExt?.tools
-                            ?.filter((t) => t.name !== 'get_actions' && t.name !== 'set_actions')
-                            .map((t) => (
-                              <option key={t.name} value={t.name}>
-                                {t(SH_TOOL_KEYS[t.name] || t.name)}
-                              </option>
-                            ))}
-                        </select>
-                      </div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {Object.entries(props).map(([key, param]) => (
-                          <div key={key}>
-                            <label style={{ display: 'block', fontSize: 11, fontWeight: 600, color: '#a1a1aa', marginBottom: 4 }}>
-                              {t(SH_PARAM_KEYS[key] || key)}
-                              {param?.default !== undefined ? ` ${t('actions.prefilled')}` : ''}
-                            </label>
-                            {param?.enum ? (
-                              <select
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(e) => setDraftArgs((d) => ({ ...d, [key]: e.target.value }))}
-                                style={shSelectStyle}
-                              >
-                                {param.enum.map((opt) => (
-                                  <option key={opt} value={opt}>
-                                    {opt}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : SH_ENTITY_PARAMS.has(key) ? (
-                              <ShSearchableInput
-                                target={target}
-                                paramKey={key}
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(v) => setDraftArgs((d) => ({ ...d, [key]: v }))}
-                              />
-                            ) : (
-                              <input
-                                type="text"
-                                value={String(draftArgs[key] ?? '')}
-                                onChange={(e) => setDraftArgs((d) => ({ ...d, [key]: e.target.value }))}
-                                placeholder={param?.description || ''}
-                                style={shInputStyle}
-                              />
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {SH_PLACEHOLDERS.map((p) => (
-                          <button
-                            key={p.token}
-                            onClick={() =>
-                              setDraftArgs((d) => {
-                                const firstEmpty = Object.keys(props).find((k) => !String(d[k] ?? '').trim())
-                                if (!firstEmpty) return d
-                                return { ...d, [firstEmpty]: p.token }
-                              })
-                            }
-                            style={{
-                              fontSize: 10,
-                              color: '#a1a1aa',
-                              background: 'transparent',
-                              border: '1px solid rgba(255,255,255,0.1)',
-                              borderRadius: 8,
-                              padding: '2px 8px',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            {t(p.labelKey)} {p.token}
-                          </button>
-                        ))}
-                      </div>
-
-                      <button
-                        onClick={saveDraft}
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: '#fff',
-                          background: '#059669',
-                          border: 'none',
-                          borderRadius: 8,
-                          padding: '6px 12px',
-                          cursor: 'pointer'
-                        }}
-                      >
-                        {editingId ? t('actions.saveChanges') : t('actions.useAction')}
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              ) : null}
-            </>
-          )}
-        </div>
-
-        <div
-          style={{
-            padding: '12px 20px',
-            borderTop: '1px solid rgba(255,255,255,0.08)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8
-          }}
-        >
-          <span
-            style={{
-              fontSize: 11,
-              color:
-                saveState === 'error'
-                  ? '#f87171'
-                  : saveState === 'saved'
-                    ? '#34d399'
-                    : '#71717a'
-            }}
-          >
-            {saveState === 'saving'
-              ? t('status.saving')
-              : saveState === 'saved'
-                ? t('status.autoSaved')
-                : saveState === 'error'
-                  ? t('status.saveError')
-                  : t('status.autoSavedHint')}
-          </span>
-          <button
-            onClick={onClose}
-            style={{
-              fontSize: 12,
-              fontWeight: 600,
-              color: '#fff',
-              background: '#059669',
-              border: 'none',
-              borderRadius: 10,
-              padding: '8px 20px',
-              cursor: 'pointer'
-            }}
-          >
-            {t('actions.close')}
-          </button>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-const shSelectStyle: React.CSSProperties = {
-  width: '100%',
-  background: '#27272a',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 10,
-  padding: '8px 12px',
-  fontSize: 13,
-  color: '#f4f4f5',
-  outline: 'none'
-}
-
-const shInputStyle: React.CSSProperties = {
-  width: '100%',
-  background: '#27272a',
-  border: '1px solid rgba(255,255,255,0.1)',
-  borderRadius: 10,
-  padding: '8px 12px',
-  fontSize: 13,
-  color: '#f4f4f5',
-  outline: 'none',
-  boxSizing: 'border-box'
-}
-
-function ShSearchableInput({
-  paramKey,
-  target,
-  value,
-  onChange
-}: {
-  paramKey: string
-  target: string
-  value: string
-  onChange: (v: string) => void
-}) {
-  const { t } = useSmartHomeI18n()
-  const [options, setOptions] = useState<string[]>([])
-  const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    const listTool = paramKey === 'contact' ? 'get_wa_contacts' : paramKey === 'device_name' ? 'list_devices' : null
-    if (!listTool) return
-    extFetch(`/extensions/${target}/command`, { toolName: listTool, args: {} })
-      .then((res) => {
-        if (cancelled) return
-        const items = paramKey === 'contact' ? res?.contacts : res?.devices
-        const names = (items || [])
-          .map((c: any) => (paramKey === 'contact' ? c.name || c.notify || c.phone || '' : String(c.name || '')))
-          .filter(Boolean) as string[]
-        setOptions(Array.from(new Set(names)))
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [paramKey, target])
-
-  const filtered = value.trim() ? options.filter((o) => o.toLowerCase().includes(value.toLowerCase())) : options
-
-  return (
-    <div style={{ position: 'relative' }}>
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value)
-          setOpen(true)
-        }}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 150)}
-        placeholder={options.length > 0 ? t('search.typeToSearch') : t('search.typeNameOrNumber')}
-        style={shInputStyle}
-      />
-      {open && filtered.length > 0 ? (
-        <div
-          style={{
-            position: 'absolute',
-            zIndex: 20,
-            top: '100%',
-            left: 0,
-            width: '100%',
-            maxHeight: 160,
-            overflowY: 'auto',
-            background: '#27272a',
-            border: '1px solid rgba(255,255,255,0.1)',
-            borderRadius: 10,
-            boxShadow: '0 10px 30px rgba(0,0,0,0.5)'
-          }}
-        >
-          {filtered.slice(0, 30).map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault()
-                onChange(opt)
-                setOpen(false)
-              }}
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                padding: '6px 12px',
-                fontSize: 12,
-                color: '#e4e4e7',
-                background: 'transparent',
-                border: 'none',
-                cursor: 'pointer'
-              }}
-            >
-              {opt}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 export function SmartHomePageInner(props?: { isActive?: boolean } & Record<string, unknown>) {
   const isPageActive = useExtensionVisibility(props?.isActive, 'momai-smarthome')
   const { t } = useSmartHomeI18n()
@@ -1294,7 +570,6 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   const [activeFilter, setActiveFilter] = useState<string>('controllable')
 
   const [showConnectModal, setShowConnectModal] = useState(false)
-  const [showAutomations, setShowAutomations] = useState(false)
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
   const [deviceMenu, setDeviceMenu] = useState<{ x: number; y: number; device: Device } | null>(null)
   const [haUrl, setHaUrl] = useState('http://homeassistant.local:8123')
@@ -1303,6 +578,8 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   const [connectError, setConnectError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [deviceErrors, setDeviceErrors] = useState<Record<string, string>>({})
+  const [pendingClimateIds, setPendingClimateIds] = useState<Set<string>>(new Set())
   const [pendingDeviceIds, setPendingDeviceIds] = useState<Set<string>>(new Set())
   const pendingDeviceIdsRef = useRef<Set<string>>(new Set())
   const recentInteractionsRef = useRef<Map<string, { intendedOn: boolean; until: number }>>(new Map())
@@ -1311,6 +588,19 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   const lastSentToggleStateRef = useRef<Map<string, boolean>>(new Map())
   const inFlightToggleRunnerRef = useRef<Map<string, Promise<void>>>(new Map())
   const contentRef = useRef<HTMLDivElement | null>(null)
+  const devicesRef = useRef<Device[]>(devices)
+  devicesRef.current = devices
+  const hasSavedConnectionRef = useRef<boolean>(hasSavedConnection)
+  hasSavedConnectionRef.current = hasSavedConnection
+  const mountedRef = useRef(true)
+  const loadStatusSeqRef = useRef(0)
+  const statusSeqRef = useRef(0)
+  const devicesRequestSeqRef = useRef(0)
+  const resyncSeqRef = useRef(0)
+  const connectModalRef = useRef<HTMLDivElement>(null)
+  const connectCloseRef = useRef<() => void>(() => {})
+  const latestTempTargetsRef = useRef<Map<string, number>>(new Map())
+  const pendingClimateIdsRef = useRef<Set<string>>(new Set())
 
   const applyInteractionGuards = (devs: Device[]): Device[] => {
     const now = Date.now()
@@ -1335,7 +625,18 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   }
 
   useEffect(() => {
-    loadStatus()
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      loadStatusSeqRef.current += 1
+      statusSeqRef.current += 1
+      devicesRequestSeqRef.current += 1
+      resyncSeqRef.current += 1
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadStatus()
   }, [])
 
   // Timeout de UI: se a primeira checagem falhou/travou (worker/node-core sem
@@ -1343,8 +644,8 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   // desconectado (quando há conexão salva) ou o formulário de conexão.
   useEffect(() => {
     if (!loading) return
-    const t = setTimeout(() => setLoading(false), 8000)
-    return () => clearTimeout(t)
+    const timer = setTimeout(() => setLoading(false), 8000)
+    return () => clearTimeout(timer)
   }, [loading])
 
   // While offline the device grid is stale: close open popups and block
@@ -1362,6 +663,86 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
     target.inert = !isConnected
   }, [isConnected, hasSavedConnection])
 
+  // Single shared SSE stream (filtered by extension id), active only while the
+  // page is visible and there is a saved connection.
+  const sseStatus = useExtensionEvents({
+    extensionId: EXT_ID,
+    enabled: hasSavedConnection && isPageActive,
+    onEvent: (payload) => {
+      if (payload?.eventType === 'connection_changed') {
+        const connected = Boolean(payload.data?.connected)
+        setIsConnected(connected)
+        if (!connected) {
+          if (payload.data?.error) setConnectError(payload.data.error)
+        } else {
+          setConnectError(null)
+          const requestId = ++devicesRequestSeqRef.current
+          api.getDevices()
+            .then((devs) => {
+              if (!mountedRef.current || requestId !== devicesRequestSeqRef.current) return
+              if (Array.isArray(devs)) {
+                setDevices(applyInteractionGuards(deduplicateDevicesByName(devs)))
+              }
+            })
+            .catch((err) => console.warn('[SmartHome] sse_device_refresh_failed', err))
+        }
+      } else if (payload?.eventType === 'state_changed') {
+        const updatedDevice: Device = payload.data?.device
+        if (updatedDevice && updatedDevice.id) {
+          // While the user interaction guard is active, drop contradicting SSE
+          // events and keep the guard armed until guard.until expires (do NOT
+          // delete on optimistic confirmation, which arrives in ~5ms).
+          const guard = recentInteractionsRef.current.get(updatedDevice.id)
+          if (guard) {
+            if (Date.now() < guard.until) {
+              if (updatedDevice.state?.on !== undefined && updatedDevice.state.on !== guard.intendedOn) {
+                return
+              }
+            } else {
+              recentInteractionsRef.current.delete(updatedDevice.id)
+            }
+          }
+
+          setDevices((prevDevices) => {
+            const index = prevDevices.findIndex((d) => d.id === updatedDevice.id)
+            if (index >= 0) {
+              const updated = [...prevDevices]
+              updated[index] = {
+                ...updated[index],
+                ...updatedDevice,
+                state: {
+                  ...updated[index].state,
+                  ...updatedDevice.state,
+                  brightness: updatedDevice.state?.brightness ?? updated[index].state?.brightness ?? null
+                },
+                attributes: { ...updated[index].attributes, ...updatedDevice.attributes }
+              }
+              return updated
+            } else {
+              return deduplicateDevicesByName([...prevDevices, updatedDevice])
+            }
+          })
+
+          setSelectedDevice((prevSelected) => {
+            if (prevSelected && prevSelected.id === updatedDevice.id) {
+              return {
+                ...prevSelected,
+                ...updatedDevice,
+                state: {
+                  ...prevSelected.state,
+                  ...updatedDevice.state,
+                  brightness: updatedDevice.state?.brightness ?? prevSelected.state?.brightness ?? null
+                },
+                attributes: { ...prevSelected.attributes, ...updatedDevice.attributes }
+              }
+            }
+            return prevSelected
+          })
+        }
+      }
+    }
+  })
+
   // Auto-sync: 60s quando conectado, 30s quando offline (só para detectar a
   // volta do servidor). O SSE já cobre as atualizações em tempo real; o poll
   // completo existe apenas para reconciliar a lista de dispositivos.
@@ -1375,7 +756,13 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
     const tick = async () => {
       if (cancelled) return
       try {
+        const statusRequestId = ++statusSeqRef.current
         const status = await api.getStatus()
+        if (cancelled || !mountedRef.current) return
+        if (statusRequestId !== statusSeqRef.current) {
+          timer = setTimeout(tick, 30000)
+          return
+        }
         const haProvider = status?.providerStatus?.providers?.homeassistant
         const connected = Boolean(status?.connected && (haProvider?.connected !== false))
 
@@ -1386,150 +773,88 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
           if (status?.lastError || haProvider?.error) {
             setConnectError(status?.lastError || haProvider?.error || null)
           }
-        } else {
-          setConnectError(null)
-          const devs = await api.getDevices()
-          if (Array.isArray(devs)) {
-            const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs))
-            setDevices(deduplicated)
-          }
+          timer = setTimeout(tick, 30000)
+          return
         }
-        timer = setTimeout(tick, connected ? 60000 : 30000)
+        setConnectError(null)
+        const devicesRequestId = ++devicesRequestSeqRef.current
+        const devs = await api.getDevices()
+        if (cancelled || !mountedRef.current) return
+        if (devicesRequestId !== devicesRequestSeqRef.current) {
+          timer = setTimeout(tick, 60000)
+          return
+        }
+        if (Array.isArray(devs)) {
+          const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs))
+          setDevices(deduplicated)
+        }
+        timer = setTimeout(tick, 60000)
       } catch (err) {
-        console.warn('[SmartHome] Erro na sincronização periódica:', err)
+        if (cancelled || !mountedRef.current) return
+        console.warn('[SmartHome] periodic_sync_failed', err)
         timer = setTimeout(tick, 30000)
       }
     }
 
-    tick()
+    void tick()
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
   }, [hasSavedConnection, isPageActive])
 
-  // Listen for real-time state_changed & connection_changed events via SSE stream
-  useEffect(() => {
-    if (!hasSavedConnection || !isPageActive) return
+  const deviceErrorMessage = (deviceId: string): string => deviceErrors[deviceId] || ''
 
-    let eventSource: EventSource | null = null
-
-    try {
-      const sseUrl = `${getApiBaseUrl()}/extensions/events`
-      eventSource = new EventSource(sseUrl)
-
-      eventSource.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data)
-          if (payload.type === 'extension_event') {
-            if (payload.eventType === 'connection_changed') {
-              const connected = Boolean(payload.data?.connected)
-              setIsConnected(connected)
-              if (!connected) {
-                if (payload.data?.error) setConnectError(payload.data.error)
-              } else {
-                setConnectError(null)
-                api.getDevices().then((devs) => {
-                  if (Array.isArray(devs)) setDevices(applyInteractionGuards(deduplicateDevicesByName(devs)))
-                }).catch(() => {})
-              }
-            } else if (payload.eventType === 'state_changed') {
-              const updatedDevice: Device = payload.data?.device
-              if (updatedDevice && updatedDevice.id) {
-                // While the user interaction guard is active, drop contradicting SSE
-                // events and keep the guard armed until guard.until expires (do NOT
-                // delete on optimistic confirmation, which arrives in ~5ms).
-                const guard = recentInteractionsRef.current.get(updatedDevice.id)
-                if (guard) {
-                  if (Date.now() < guard.until) {
-                    if (updatedDevice.state?.on !== undefined && updatedDevice.state.on !== guard.intendedOn) {
-                      return
-                    }
-                  } else {
-                    recentInteractionsRef.current.delete(updatedDevice.id)
-                  }
-                }
-
-                setDevices((prevDevices) => {
-                  const index = prevDevices.findIndex((d) => d.id === updatedDevice.id)
-                  if (index >= 0) {
-                    const updated = [...prevDevices]
-                    updated[index] = {
-                      ...updated[index],
-                      ...updatedDevice,
-                      state: {
-                        ...updated[index].state,
-                        ...updatedDevice.state,
-                        brightness: updatedDevice.state?.brightness ?? updated[index].state?.brightness ?? null
-                      },
-                      attributes: { ...updated[index].attributes, ...updatedDevice.attributes }
-                    }
-                    return updated
-                  } else {
-                    return deduplicateDevicesByName([...prevDevices, updatedDevice])
-                  }
-                })
-
-                setSelectedDevice((prevSelected) => {
-                  if (prevSelected && prevSelected.id === updatedDevice.id) {
-                    return {
-                      ...prevSelected,
-                      ...updatedDevice,
-                      state: {
-                        ...prevSelected.state,
-                        ...updatedDevice.state,
-                        brightness: updatedDevice.state?.brightness ?? prevSelected.state?.brightness ?? null
-                      },
-                      attributes: { ...prevSelected.attributes, ...updatedDevice.attributes }
-                    }
-                  }
-                  return prevSelected
-                })
-              }
-            }
-          }
-        } catch (err) {
-          console.warn('[SmartHome] Erro ao processar evento SSE:', err)
-        }
+  const setDeviceError = (deviceId: string, message: string | null) => {
+    setDeviceErrors((prev) => {
+      if (!message) {
+        if (!(deviceId in prev)) return prev
+        const next = { ...prev }
+        delete next[deviceId]
+        return next
       }
-    } catch (err) {
-      console.warn('[SmartHome] Erro ao conectar ao EventSource SSE:', err)
-    }
-
-    return () => {
-      if (eventSource) {
-        eventSource.close()
-      }
-    }
-  }, [hasSavedConnection])
+      return { ...prev, [deviceId]: message }
+    })
+  }
 
   const handleResync = async () => {
     if (isSyncing) return
     setIsSyncing(true)
+    const requestId = ++resyncSeqRef.current
+    const statusRequestId = ++statusSeqRef.current
     try {
       const status = await api.getStatus()
+      if (!mountedRef.current || requestId !== resyncSeqRef.current || statusRequestId !== statusSeqRef.current) return
       const haProvider = status?.providerStatus?.providers?.homeassistant
       const connected = Boolean(status?.connected && (haProvider?.connected !== false))
       setIsConnected(connected)
       if (connected) {
         setConnectError(null)
+        const devicesRequestId = ++devicesRequestSeqRef.current
         const devs = await api.syncDevices()
-        const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs))
-        setDevices(deduplicated)
+        if (!mountedRef.current || requestId !== resyncSeqRef.current || devicesRequestId !== devicesRequestSeqRef.current) return
+        if (Array.isArray(devs)) {
+          const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs))
+          setDevices(deduplicated)
+        }
       } else {
         setConnectError(status?.lastError || haProvider?.error || t('errors.serverUnavailable'))
       }
     } catch (err: any) {
-      console.warn('[SmartHome] Erro na resincronização manual:', err)
-      setConnectError(err.message || t('errors.reconnectFailed'))
+      if (!mountedRef.current || requestId !== resyncSeqRef.current) return
+      console.warn('[SmartHome] manual_resync_failed', err)
+      setConnectError(err?.message || t('errors.reconnectFailed'))
     } finally {
-      setIsSyncing(false)
+      if (mountedRef.current && requestId === resyncSeqRef.current) {
+        setIsSyncing(false)
+      }
     }
   }
 
-  const fetchLastConnection = async () => {
+  const fetchLastConnection = async (shouldApply?: () => boolean) => {
     try {
       const last = await api.getLastConnection()
+      if (!mountedRef.current || (shouldApply && !shouldApply())) return
       if (last && typeof last === 'object' && last.url) {
         setHaUrl(last.url)
         if (last.token) setHaToken(last.token)
@@ -1538,17 +863,20 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
         setHaUrl('http://homeassistant.local:8123')
       }
     } catch (err) {
-      console.warn('[SmartHome] Erro ao buscar última conexão:', err)
+      if (!mountedRef.current || (shouldApply && !shouldApply())) return
+      console.warn('[SmartHome] last_connection_failed', err)
       setHaUrl('http://homeassistant.local:8123')
     }
   }
 
   const loadStatus = async () => {
-    if (devices.length === 0) {
+    const requestId = ++loadStatusSeqRef.current
+    if (devicesRef.current.length === 0) {
       setLoading(true)
     }
     try {
       const conns = await api.listConnections()
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return
       const connsOk = Array.isArray(conns)
       if (connsOk) {
         setConnections(conns)
@@ -1556,18 +884,21 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
           localStorage.setItem(CACHE_CONNS_KEY, JSON.stringify(conns))
         }
       }
-      await fetchLastConnection()
+      await fetchLastConnection(() => requestId === loadStatusSeqRef.current)
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return
 
       // Só conclui "não há conexão salva" quando o backend respondeu de fato;
       // se listConnections falhou/timeout (worker morto), mantém o valor em
       // cache — senão a página mostraria o formulário em vez do desconectado.
-      const hasSaved = connsOk ? Boolean(conns && conns.length > 0) : hasSavedConnection
+      const hasSaved = connsOk ? Boolean(conns && conns.length > 0) : hasSavedConnectionRef.current
       setHasSavedConnection(hasSaved)
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(CACHE_HAS_SAVED_KEY, hasSaved ? 'true' : 'false')
       }
 
+      const statusRequestId = ++statusSeqRef.current
       const status = await api.getStatus()
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current || statusRequestId !== statusSeqRef.current) return
 
       // Só marca como conectado se o worker realmente conectou no HA.
       const haProvider = status?.providerStatus?.providers?.homeassistant
@@ -1586,49 +917,54 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
         setConnectError(null)
       }
 
+      const devicesRequestId = ++devicesRequestSeqRef.current
       const devs = await api.getDevices()
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current || devicesRequestId !== devicesRequestSeqRef.current) return
       const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs || []))
       setDevices(deduplicated)
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(CACHE_DEVICES_KEY, JSON.stringify(deduplicated))
       }
     } catch (err) {
-      console.warn('[SmartHome] Erro ao carregar status:', err)
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return
+      console.warn('[SmartHome] load_status_failed', err)
     } finally {
-      setLoading(false)
+      if (mountedRef.current && requestId === loadStatusSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }
-
-  const openConnectModal = async () => {
-    setShowConnectModal(true)
-    await fetchLastConnection()
   }
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!haUrl.trim() || !haToken.trim()) return
+    if (connecting || !haUrl.trim() || !haToken.trim()) return
 
     setConnecting(true)
     setConnectError(null)
     try {
       const result = await api.connectToHomeAssistant(haUrl.trim(), haToken.trim())
-      if (result.success || result.ok) {
+      if (!mountedRef.current) return
+      if (result?.success || result?.ok) {
         setShowConnectModal(false)
         setHasSavedConnection(true)
         await loadStatus()
       } else {
-        setConnectError(result.message || result.error || t('errors.connectFailed'))
+        setConnectError(result?.message || result?.error || t('errors.connectFailed'))
       }
     } catch (err: any) {
-      setConnectError(err.message || t('errors.connectFailed'))
+      if (!mountedRef.current) return
+      console.warn('[SmartHome] connect_failed', err)
+      setConnectError(err?.message || t('errors.connectFailed'))
+    } finally {
+      if (mountedRef.current) setConnecting(false)
     }
-    setConnecting(false)
   }
 
   const handleDisconnectAll = async () => {
     try {
       setLoading(true)
       const result = await api.disconnectAll()
+      if (!mountedRef.current) return
       if (result?.ok === false || result?.success === false) {
         throw new Error(result.error || result.message || t('errors.disconnectFailed'))
       }
@@ -1637,7 +973,12 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
       setDevices([])
       setConnections([])
       setSelectedDevice(null)
+      setDeviceMenu(null)
       setConnectError(null)
+      setDeviceErrors({})
+      setPendingClimateIds(new Set())
+      pendingClimateIdsRef.current = new Set()
+      latestTempTargetsRef.current.clear()
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(CACHE_CONNS_KEY)
         localStorage.removeItem(CACHE_DEVICES_KEY)
@@ -1645,10 +986,11 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
         localStorage.removeItem(CACHE_HAS_SAVED_KEY)
       }
     } catch (err: any) {
-      console.warn('[SmartHome] Erro ao desconectar:', err)
-      setConnectError(err.message || t('errors.disconnectFailed'))
+      if (!mountedRef.current) return
+      console.warn('[SmartHome] disconnect_failed', err)
+      setConnectError(err?.message || t('errors.disconnectFailed'))
     } finally {
-      setLoading(false)
+      if (mountedRef.current) setLoading(false)
     }
   }
 
@@ -1678,6 +1020,8 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   }
 
   const toggleDevice = async (device: Device) => {
+    if (!isConnected) return
+    setDeviceError(device.id, null)
     const providerType = device.provider?.toLowerCase().replace(/\s+/g, '') || 'homeassistant'
     const related = (device.attributes?.relatedEntities as Device[]) || [device]
     const allIds = [device.id, ...related.map((r) => r.id)]
@@ -1730,7 +1074,7 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
             )
             const failed = results.some((r: any) => !r || r.ok === false || r.success === false || Boolean(r.error))
             if (failed) {
-              console.warn('[SmartHome] Falha ao alternar dispositivo:', results)
+              console.warn('[SmartHome] toggle_command_failed', results)
               if (!desiredToggleStateRef.current.has(device.id)) {
                 const rollbackOn = lastSentToggleStateRef.current.has(device.id)
                   ? lastSentToggleStateRef.current.get(device.id)!
@@ -1738,6 +1082,7 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                 latestUiIntendedOnRef.current.set(device.id, rollbackOn)
                 applyLocalDeviceState({ ...device, state: { ...device.state, on: rollbackOn } })
                 for (const id of allIds) recentInteractionsRef.current.delete(id)
+                setDeviceError(device.id, t('errors.commandFailed'))
               }
             } else {
               lastSentToggleStateRef.current.set(device.id, targetOn)
@@ -1745,9 +1090,10 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
               for (const id of allIds) {
                 recentInteractionsRef.current.set(id, { intendedOn: targetOn, until: refreshedUntil })
               }
+              setDeviceError(device.id, null)
             }
           } catch (err) {
-            console.error('[SmartHome] Erro ao alternar dispositivo:', err)
+            console.warn('[SmartHome] toggle_command_error', err)
             if (!desiredToggleStateRef.current.has(device.id)) {
               const rollbackOn = lastSentToggleStateRef.current.has(device.id)
                 ? lastSentToggleStateRef.current.get(device.id)!
@@ -1755,6 +1101,7 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
               latestUiIntendedOnRef.current.set(device.id, rollbackOn)
               applyLocalDeviceState({ ...device, state: { ...device.state, on: rollbackOn } })
               for (const id of allIds) recentInteractionsRef.current.delete(id)
+              setDeviceError(device.id, t('errors.commandFailed'))
             }
           }
         }
@@ -1774,30 +1121,101 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
   }
 
   const setBrightness = async (device: Device, brightness: number) => {
+    if (!isConnected) return
+    const current = devicesRef.current.find((d) => d.id === device.id) || device
+    const previousOn = Boolean(current.state.on)
+    const previousBrightness = current.state.brightness ?? null
+    setDeviceError(device.id, null)
     recentInteractionsRef.current.set(device.id, { intendedOn: true, until: Date.now() + 5000 })
     // Atualização otimista imediata para feedback instantâneo
     setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, state: { ...d.state, on: true, brightness } } : d)))
     setSelectedDevice((prev) => (prev && prev.id === device.id ? { ...prev, state: { ...prev.state, on: true, brightness } } : prev))
 
-    try {
-      const result = await api.turnOnDevice(device.id, device.provider?.toLowerCase().replace(/\s+/g, '') || 'homeassistant', { brightness })
-      if (result?.ok === false || result?.success === false) {
-        recentInteractionsRef.current.delete(device.id)
-        setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, state: { ...d.state, brightness: device.state.brightness } } : d)))
-      }
-    } catch {
+    const rollback = () => {
       recentInteractionsRef.current.delete(device.id)
-      setDevices((prev) => prev.map((d) => (d.id === device.id ? { ...d, state: { ...d.state, brightness: device.state.brightness } } : d)))
+      setDevices((prev) =>
+        prev.map((d) =>
+          d.id === device.id ? { ...d, state: { ...d.state, on: previousOn, brightness: previousBrightness } } : d
+        )
+      )
+      setSelectedDevice((prev) =>
+        prev && prev.id === device.id
+          ? { ...prev, state: { ...prev.state, on: previousOn, brightness: previousBrightness } }
+          : prev
+      )
+      setDeviceError(device.id, t('errors.commandFailed'))
+    }
+
+    try {
+      const result = await api.turnOnDevice(
+        device.id,
+        device.provider?.toLowerCase().replace(/\s+/g, '') || 'homeassistant',
+        { brightness }
+      )
+      if (result?.ok === false || result?.success === false || Boolean(result?.error)) {
+        rollback()
+      }
+    } catch (err) {
+      console.warn('[SmartHome] brightness_command_failed', err)
+      rollback()
     }
   }
 
   const adjustTemp = async (device: Device, delta: number) => {
-    const newTemp = Math.min(30, Math.max(16, (device.state.targetTemperature || 22) + delta))
-    const result = await api.setClimate(device.id, newTemp, undefined, device.provider?.toLowerCase().replace(/\s+/g, '') || 'homeassistant')
-    if (result?.ok === false || result?.success === false) return
+    if (!isConnected || pendingClimateIdsRef.current.has(device.id)) return
+    const current = devicesRef.current.find((d) => d.id === device.id) || device
+    const previousTemp = current.state.targetTemperature ?? current.state.temperature ?? 22
+    const baseTemp = latestTempTargetsRef.current.get(device.id) ?? previousTemp
+    const newTemp = Math.min(30, Math.max(16, baseTemp + delta))
+    latestTempTargetsRef.current.set(device.id, newTemp)
+    const nextPending = new Set(pendingClimateIdsRef.current)
+    nextPending.add(device.id)
+    pendingClimateIdsRef.current = nextPending
+    setPendingClimateIds(new Set(nextPending))
+    setDeviceError(device.id, null)
     setDevices((prev) =>
       prev.map((d) => (d.id === device.id ? { ...d, state: { ...d.state, targetTemperature: newTemp } } : d))
     )
+    setSelectedDevice((prev) =>
+      prev && prev.id === device.id ? { ...prev, state: { ...prev.state, targetTemperature: newTemp } } : prev
+    )
+    try {
+      const result = await api.setClimate(
+        device.id,
+        newTemp,
+        undefined,
+        device.provider?.toLowerCase().replace(/\s+/g, '') || 'homeassistant'
+      )
+      if (result?.ok === false || result?.success === false || Boolean(result?.error)) {
+        throw new Error(result?.error || 'climate_failed')
+      }
+    } catch (err) {
+      console.warn('[SmartHome] climate_command_failed', err)
+      latestTempTargetsRef.current.delete(device.id)
+      setDevices((prev) =>
+        prev.map((d) => (d.id === device.id ? { ...d, state: { ...d.state, targetTemperature: previousTemp } } : d))
+      )
+      setSelectedDevice((prev) =>
+        prev && prev.id === device.id ? { ...prev, state: { ...prev.state, targetTemperature: previousTemp } } : prev
+      )
+      setDeviceError(device.id, t('errors.commandFailed'))
+    } finally {
+      latestTempTargetsRef.current.delete(device.id)
+      const updated = new Set(pendingClimateIdsRef.current)
+      updated.delete(device.id)
+      pendingClimateIdsRef.current = updated
+      if (mountedRef.current) setPendingClimateIds(new Set(updated))
+    }
+  }
+
+  const openDeviceCardControl = (device: Device) => {
+    if (!isConnected) return
+    // Abre o mesmo overlay flutuante do chat (open_device_control).
+    // Só cai no modal da página se a API de overlay não existir.
+    const opened = openDeviceOverlay(device, devicesRef.current)
+    if (!opened) {
+      setSelectedDevice(device)
+    }
   }
 
   const rooms = [...new Set(devices.map((d) => d.room).filter(Boolean))]
@@ -1815,80 +1233,90 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
 
   const controllableCount = devices.filter((d) => CONTROLLABLE_DOMAINS.includes(d.domain)).length
   const sensorsCount = devices.filter((d) => !CONTROLLABLE_DOMAINS.includes(d.domain)).length
+  const showStale = isConnected && (sseStatus === 'reconnecting' || sseStatus === 'connecting')
+
+  const closeConnectModal = () => {
+    setShowConnectModal(false)
+    setConnectError(null)
+  }
+  connectCloseRef.current = closeConnectModal
+
+  useEffect(() => {
+    if (!showConnectModal) return
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    const node = connectModalRef.current
+    const focusable = node?.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+    focusable?.focus()
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        connectCloseRef.current?.()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus()
+      }
+    }
+  }, [showConnectModal])
 
   return (
     <div className="sh-root">
       <SmartHomeStyles />
 
       {showConnectModal && (
-        <div className="sh-modal-overlay">
-          <div className="sh-modal">
-            <h3 style={{ fontSize: '20px', fontWeight: 700, margin: '0 0 8px', color: '#f8fafc' }}>
+        <div
+          className="sh-modal-overlay"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) closeConnectModal()
+          }}
+        >
+          <div
+            ref={connectModalRef}
+            className="sh-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('connect.title')}
+          >
+            <h3 className="sh-modal-title">
               {t('connect.title')}
             </h3>
-            <p style={{ fontSize: '13px', color: '#94a3b8', margin: '0 0 20px', lineHeight: 1.5 }}>
+            <p className="sh-modal-desc">
               {t('connect.description')}
             </p>
-            <form onSubmit={handleConnect}>
-              <label className="sh-label">{t('connect.urlLabel')}</label>
-              <input className="sh-input" type="url" required placeholder="http://homeassistant.local:8123" value={haUrl} onChange={(e) => setHaUrl(e.target.value)} />
-              <label className="sh-label">{t('connect.tokenLabel')}</label>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <input
-                  className="sh-input"
-                  type={showToken ? 'text' : 'password'}
-                  required
-                  placeholder="eyJhbGciOiJIUzI1NiIs..."
-                  value={haToken}
-                  onChange={(e) => setHaToken(e.target.value)}
-                  style={{ paddingRight: '38px' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowToken(!showToken)}
-                  title={showToken ? t('connect.hideToken') : t('connect.showToken')}
-                  style={{
-                    position: 'absolute',
-                    right: '10px',
-                    top: '50%',
-                    transform: 'translateY(-50%)',
-                    background: 'none',
-                    border: 'none',
-                    color: '#a78bfa',
-                    cursor: 'pointer',
-                    padding: '4px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}
-                >
-                  {showToken ? <SvgEyeOff size={16} /> : <SvgEye size={16} />}
-                </button>
-              </div>
-              {connectError && <p style={{ color: '#f87171', fontSize: '13px', marginTop: '12px' }}>{connectError}</p>}
-              <div style={{ display: 'flex', gap: '12px', marginTop: '24px', justifyContent: 'flex-end' }}>
-                <button type="button" className="sh-btn" onClick={() => { setShowConnectModal(false); setConnectError(null) }}>{t('connect.cancel')}</button>
-                <button type="submit" className="sh-btn-primary" disabled={connecting}>
-                  {connecting ? t('connect.connecting') : t('connect.connect')}
-                </button>
-              </div>
-            </form>
+            <ConnectionForm
+              variant="modal"
+              url={haUrl}
+              token={haToken}
+              showToken={showToken}
+              error={connectError}
+              connecting={connecting}
+              onUrlChange={setHaUrl}
+              onTokenChange={setHaToken}
+              onToggleShowToken={() => setShowToken((prev) => !prev)}
+              onSubmit={handleConnect}
+              onCancel={closeConnectModal}
+            />
           </div>
         </div>
       )}
 
       {loading && !hasSavedConnection ? (
-        <div className="sh-auth"><p style={{ color: '#94a3b8' }}>{t('auth.loading')}</p></div>
+        <div className="sh-auth"><p className="sh-muted-text">{t('auth.loading')}</p></div>
       ) : !hasSavedConnection ? (
         <div className="sh-auth">
           <div className="sh-auth-card">
             {/* Left Column: Branding & Features */}
             <div className="sh-auth-left">
-              <div className="sh-auth-icon" style={{ overflow: 'hidden', padding: 6 }}>
+              <div className="sh-auth-icon sh-auth-icon--image">
                 <img
                   src={iconPng}
                   alt="MomAI Smart Home"
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                  className="sh-auth-icon-img"
                   onError={(e) => {
                     (e.currentTarget as HTMLElement).style.display = 'none'
                   }}
@@ -1920,79 +1348,18 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
             </div>
 
             {/* Right Column: Connection Form */}
-            <form onSubmit={handleConnect} className="sh-auth-form">
-              <div className="sh-auth-input-group">
-                <label className="sh-auth-label">
-                  <SvgWifi size={13} color="currentColor" />
-                  {t('connect.urlLabelAlt')}
-                </label>
-                <input
-                  className="sh-auth-input"
-                  type="url"
-                  required
-                  placeholder="http://homeassistant.local:8123"
-                  value={haUrl}
-                  onChange={(e) => setHaUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="sh-auth-input-group">
-                <label className="sh-auth-label">
-                  <SvgLock size={13} color="currentColor" />
-                  {t('connect.tokenLabel')}
-                </label>
-                <div style={{ position: 'relative', width: '100%' }}>
-                  <input
-                    className="sh-auth-input"
-                    type={showToken ? 'text' : 'password'}
-                    required
-                    placeholder="eyJhbGciOiJIUzI1NiIs..."
-                    value={haToken}
-                    onChange={(e) => setHaToken(e.target.value)}
-                    style={{ paddingRight: '40px' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowToken(!showToken)}
-                    title={showToken ? t('connect.hideToken') : t('connect.showToken')}
-                    style={{
-                      position: 'absolute',
-                      right: '12px',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      background: 'none',
-                      border: 'none',
-                      color: 'currentColor',
-                      cursor: 'pointer',
-                      padding: '4px',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center'
-                    }}
-                  >
-                    {showToken ? <SvgEyeOff size={16} /> : <SvgEye size={16} />}
-                  </button>
-                </div>
-              </div>
-
-              {connectError && (
-                <div style={{ background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '10px', padding: '8px 12px', color: '#ef4444', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <SvgAlert size={15} color="#ef4444" />
-                  <span>{connectError}</span>
-                </div>
-              )}
-
-              <button className="sh-btn-primary" style={{ width: '100%', padding: '12px 18px', fontSize: '13.5px', marginTop: '4px' }} type="submit" disabled={connecting}>
-                {connecting ? (
-                  <span>{t('connect.connecting')}</span>
-                ) : (
-                  <>
-                    <SvgPlus size={15} color="#ffffff" />
-                    <span>{t('connect.connectHA')}</span>
-                  </>
-                )}
-              </button>
-            </form>
+            <ConnectionForm
+              variant="auth"
+              url={haUrl}
+              token={haToken}
+              showToken={showToken}
+              error={connectError}
+              connecting={connecting}
+              onUrlChange={setHaUrl}
+              onTokenChange={setHaToken}
+              onToggleShowToken={() => setShowToken((prev) => !prev)}
+              onSubmit={handleConnect}
+            />
           </div>
         </div>
       ) : (
@@ -2024,14 +1391,16 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
               </button>
 
               <div
-                className={`sh-badge ${!isConnected ? 'sh-badge-offline' : ''}`}
+                className={`sh-badge ${!isConnected ? 'sh-badge-offline' : showStale ? 'sh-badge-stale' : ''}`}
                 title={!isConnected && connectError ? connectError : undefined}
+                role="status"
+                aria-live="polite"
               >
                 <span className="sh-dot" />
-                <span>{isConnected ? 'Home Assistant' : t('status.reconnecting')}</span>
+                <span>{!isConnected ? t('status.reconnecting') : showStale ? t('status.stale') : t('status.connected')}</span>
               </div>
 
-              <button className="sh-btn sh-btn-danger" onClick={handleDisconnectAll}>
+              <button type="button" className="sh-btn sh-btn-danger" onClick={handleDisconnectAll}>
                 <SvgLogout size={15} />
                 {t('connect.disconnect')}
               </button>
@@ -2040,11 +1409,11 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
 
           <div
             ref={contentRef}
-            className={`sh-content-inner${!isConnected ? ' is-offline' : ''}`}
-            aria-busy={!isConnected || undefined}
+            className={`sh-content-inner${!isConnected ? ' is-offline' : ''}${showStale ? ' is-stale' : ''}`}
+            aria-busy={!isConnected || showStale || undefined}
           >
               {loading && devices.length === 0 ? (
-                <div className="sh-auth"><p style={{ color: 'inherit', opacity: 0.7 }}>{t('auth.loading')}</p></div>
+                <div className="sh-auth"><p className="sh-auth-loading-text">{t('auth.loading')}</p></div>
               ) : (
                 <>
               {/* Filter Bar right at top */}
@@ -2087,10 +1456,10 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                   <div className="sh-empty-icon">
                     <SvgHome size={28} />
                   </div>
-                  <h3 style={{ fontSize: '17px', fontWeight: 600, margin: '0 0 6px' }}>
+                  <h3 className="sh-empty-title">
                     {t('actions.noDevice')}
                   </h3>
-                  <p style={{ fontSize: '13.5px', opacity: 0.7, maxWidth: '420px', margin: '0 auto', lineHeight: 1.5 }}>
+                  <p className="sh-empty-desc">
                     {t('filter.selectOther')}
                   </p>
                 </div>
@@ -2107,16 +1476,26 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                     const formattedPrimary = formatted.primary.startsWith('device.') ? t(formatted.primary) : formatted.primary
                     const roomOrDomainSub = device.room ? `${device.room} • ${domainLabel}` : domainLabel
 
+                    const deviceError = deviceErrorMessage(device.id)
                     return (
                       <div
                         key={device.id}
+                        role="button"
+                        tabIndex={isConnected ? 0 : -1}
+                        aria-label={`${device.name}, ${roomOrDomainSub}`}
                         className={`sh-card ${device.state.on ? 'on' : ''} ${device.domain}`}
-                        onClick={() => {
-                          // Abre o mesmo overlay flutuante do chat (open_device_control).
-                          // Só cai no modal da página se a API de overlay não existir.
-                          const opened = openDeviceOverlay(device, devices)
-                          if (!opened) {
-                            setSelectedDevice(device)
+                        onClick={() => openDeviceCardControl(device)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            openDeviceCardControl(device)
+                          } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            const rect = e.currentTarget.getBoundingClientRect()
+                            setDeviceMenu({ x: rect.left + 16, y: rect.top + 16, device })
                           }
                         }}
                         onContextMenu={(e) => {
@@ -2131,6 +1510,7 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                             <button
                               type="button"
                               role="switch"
+                              disabled={!isConnected}
                               aria-checked={Boolean(device.state.on)}
                               aria-busy={pendingDeviceIds.has(device.id)}
                               aria-label={`${device.name}: ${device.state.on ? t('device.on') : t('device.off')}`}
@@ -2151,26 +1531,46 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                         <div className="sh-body">
                           <h3 className="sh-name">{device.name}</h3>
                           <p className="sh-sub">{roomOrDomainSub}</p>
+                          {deviceError && <p className="sh-card-error" role="alert">{deviceError}</p>}
                           {device.domain === 'light' && (device.state.brightness != null || !Array.isArray(device.attributes?.supported_color_modes) || device.attributes.supported_color_modes.some((m: any) => m !== 'onoff')) && (() => {
                             const brightnessPct = device.state.brightness ?? 100
                             return (
                               <>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: device.state.on ? '#38bdf8' : 'rgb(var(--text-muted, 160 165 175))', fontWeight: 600, marginTop: '10px' }}>
+                                <div className={`sh-bar-label ${device.state.on ? 'is-on' : ''}`}>
                                   <span>{t('control.brightness')}</span><span>{brightnessPct}%</span>
                                 </div>
                                 <div
                                   className={`sh-bar ${!device.state.on ? 'sh-bar--off' : ''}`}
+                                  role="slider"
+                                  tabIndex={isConnected ? 0 : -1}
+                                  aria-label={`${device.name}: ${t('control.brightness')}`}
+                                  aria-valuemin={0}
+                                  aria-valuemax={100}
+                                  aria-valuenow={brightnessPct}
+                                  aria-valuetext={`${brightnessPct}%`}
+                                  aria-disabled={!isConnected || undefined}
                                   onClick={(e) => {
                                     e.stopPropagation()
+                                    if (!isConnected) return
                                     void setBrightness(device, brightnessPct > 50 ? 25 : 75)
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.target !== e.currentTarget) return
+                                    let next: number | null = null
+                                    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(100, brightnessPct + 5)
+                                    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, brightnessPct - 5)
+                                    else if (e.key === 'Home') next = 0
+                                    else if (e.key === 'End') next = 100
+                                    else if (e.key === 'Enter' || e.key === ' ') next = brightnessPct > 50 ? 25 : 75
+                                    if (next === null) return
+                                    e.preventDefault()
+                                    e.stopPropagation()
+                                    if (isConnected) void setBrightness(device, next)
                                   }}
                                 >
                                   <div
-                                    className="sh-fill"
-                                    style={{
-                                      width: `${brightnessPct}%`,
-                                      ...(device.state.on ? {} : { background: 'rgb(var(--text-muted, 160 165 175))', opacity: 0.35 })
-                                    }}
+                                    className={`sh-fill${device.state.on ? '' : ' sh-fill--off'}`}
+                                    style={{ width: `${brightnessPct}%` }}
                                   />
                                 </div>
                               </>
@@ -2178,43 +1578,55 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                           })()}
                           {device.domain === 'climate' && (
                             <div className="sh-temp">
-                              <button className="sh-temp-btn" onClick={(e) => { e.stopPropagation(); adjustTemp(device, -1) }}>-</button>
-                              <span style={{ fontSize: '17px', fontWeight: 700, color: '#38bdf8' }}>
+                              <button
+                                type="button"
+                                className="sh-temp-btn"
+                                disabled={!isConnected || pendingClimateIds.has(device.id)}
+                                aria-label={`${t('control.temperature')} -1`}
+                                onClick={(e) => { e.stopPropagation(); void adjustTemp(device, -1) }}
+                              >-</button>
+                              <span className="sh-temp-value">
                                 {device.state.targetTemperature || device.state.temperature || '--'}°C
                               </span>
-                              <button className="sh-temp-btn" onClick={(e) => { e.stopPropagation(); adjustTemp(device, 1) }}>+</button>
-                              {device.state.temperature != null && <span style={{ fontSize: '12px', color: '#94a3b8' }}>{t('device.current')}: {device.state.temperature}°</span>}
+                              <button
+                                type="button"
+                                className="sh-temp-btn"
+                                disabled={!isConnected || pendingClimateIds.has(device.id)}
+                                aria-label={`${t('control.temperature')} +1`}
+                                onClick={(e) => { e.stopPropagation(); void adjustTemp(device, 1) }}
+                              >+</button>
+                              {device.state.temperature != null && <span className="sh-temp-current">{t('device.current')}: {device.state.temperature}°</span>}
                             </div>
                           )}
                           {device.domain === 'sensor' && (
-                            <div style={{ marginTop: '8px' }}>
-                              <p style={{ fontSize: '15px', color: '#38bdf8', fontWeight: 700, margin: 0 }}>
+                            <div className="sh-sensor-value-wrap">
+                              <p className="sh-sensor-value">
                                 {formattedPrimary}
                               </p>
                               {formatted.secondary && (
-                                <p style={{ fontSize: '11px', color: '#94a3b8', margin: '2px 0 0', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <p className="sh-sensor-secondary">
                                   <SvgClock size={11} /> {formatted.secondary}
                                 </p>
                               )}
                             </div>
                           )}
                           {device.domain === 'cover' && (
-                            <p style={{ fontSize: '12px', color: '#94a3b8', marginTop: '8px' }}>
+                            <p className="sh-cover-state">
                               {device.state.isOpen ? t('device.open') : t('device.closed')}{device.state.position != null ? ` (${device.state.position}%)` : ''}
                             </p>
                           )}
                           {device.domain === 'lock' && (
-                            <p style={{ fontSize: '13px', color: device.state.locked ? '#34d399' : '#f87171', fontWeight: 600, marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              {device.state.locked ? <><SvgLock size={13} color="#34d399" /> {t('device.trancado')}</> : <><SvgUnlock size={13} color="#f87171" /> {t('device.destrancado')}</>}
+                            <p className={`sh-lock-state ${device.state.locked ? 'is-locked' : 'is-unlocked'}`}>
+                              {device.state.locked ? <><SvgLock size={13} /> {t('device.locked')}</> : <><SvgUnlock size={13} /> {t('device.unlocked')}</>}
                             </p>
                           )}
                           {device.domain === 'media_player' && device.state.mediaTitle && (
-                            <p style={{ fontSize: '12px', color: '#38bdf8', marginTop: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                              <SvgPlay size={11} color="#38bdf8" /> {device.state.mediaTitle}
+                            <p className="sh-media-title">
+                              <SvgPlay size={11} /> {device.state.mediaTitle}
                             </p>
                           )}
                           {device.domain === 'binary_sensor' && (
-                            <p style={{ fontSize: '13px', color: device.state.on ? '#f87171' : '#94a3b8', fontWeight: 600, marginTop: '8px' }}>
+                            <p className={`sh-binary-state ${device.state.on ? 'is-on' : 'is-off'}`}>
                               {device.state.on ? t('device.active') : t('device.inactive')}
                             </p>
                           )}
@@ -2241,6 +1653,7 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
         <DeviceControlModal
           device={selectedDevice}
           allDevices={devices}
+          isOnline={isConnected}
           onClose={() => setSelectedDevice(null)}
           onToggle={applyLocalDeviceState}
         />
@@ -2254,9 +1667,9 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
             {
               id: 'open',
               label: t('contextMenu.openControl'),
+              disabled: !isConnected,
               onClick: () => {
-                const opened = openDeviceOverlay(deviceMenu.device, devices)
-                if (!opened) setSelectedDevice(deviceMenu.device)
+                openDeviceCardControl(deviceMenu.device)
               }
             },
             ...(CONTROLLABLE_DOMAINS.includes(deviceMenu.device.domain)
@@ -2264,7 +1677,8 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                   {
                     id: 'toggle',
                     label: deviceMenu.device.state.on ? t('contextMenu.turnOff') : t('contextMenu.turnOn'),
-                    onClick: () => toggleDevice(deviceMenu.device)
+                    disabled: !isConnected,
+                    onClick: () => { void toggleDevice(deviceMenu.device) }
                   }
                 ]
               : []),
@@ -2274,7 +1688,9 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
               onClick: () => {
                 try {
                   void navigator.clipboard?.writeText?.(deviceMenu.device.name)
-                } catch {}
+                } catch (err) {
+                  console.warn('[SmartHome] clipboard_copy_failed', err)
+                }
               }
             },
             {
@@ -2283,7 +1699,9 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
               onClick: () => {
                 try {
                   void navigator.clipboard?.writeText?.(deviceMenu.device.id)
-                } catch {}
+                } catch (err) {
+                  console.warn('[SmartHome] clipboard_copy_failed', err)
+                }
               }
             }
           ]}

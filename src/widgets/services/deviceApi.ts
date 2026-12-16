@@ -1,5 +1,6 @@
 import sdk from 'momai:sdk'
 import { extFetch } from '../../shared/hostApi'
+import { translateSh } from '../../i18n/index'
 
 export interface WidgetDevice {
   id: string
@@ -16,7 +17,7 @@ async function callCommand(toolName: string, args: Record<string, unknown> = {})
       data = (res as any)?.data ?? res
     }
   } catch (err) {
-    console.warn('[smarthome-widget] SDK command failed, falling back to fetch:', err)
+    console.warn('[smarthome-widget] sdk_command_failed', err)
   }
 
   if (data === null || data === undefined) {
@@ -25,8 +26,12 @@ async function callCommand(toolName: string, args: Record<string, unknown> = {})
 
   // Tool failures must reach the caller so the widget can revert its
   // optimistic state and show the error instead of pretending success.
-  if (data && data.ok === false) {
-    throw new Error(typeof data.error === 'string' && data.error ? data.error : 'Command failed')
+  if (data && (data.ok === false || data.success === false)) {
+    throw new Error(
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : translateSh('widget.errors.commandFailed')
+    )
   }
   return data
 }
@@ -41,17 +46,19 @@ export async function fetchWidgetDevices(): Promise<WidgetDevice[]> {
   return list
     .map((item) => ({
       id: String(item.entity_id ?? item.id ?? ''),
-      name: String(item.name ?? item.entity_id ?? 'Device'),
+      name: String(item.name ?? item.entity_id ?? translateSh('placeholder.deviceName')),
       state: String(item.state ?? 'unknown'),
       room: item.room ? String(item.room) : undefined
     }))
     .filter((device) => device.id !== '')
 }
 
-export async function setWidgetDeviceState(deviceId: string, turnOn: boolean): Promise<void> {
-  await callCommand('control_device', { device_name: deviceId, action: turnOn ? 'on' : 'off' })
+export async function fetchWidgetConnectionStatus(): Promise<boolean> {
+  const status = await callCommand('get_status', {})
+  const haProvider = status?.providerStatus?.providers?.homeassistant
+  return Boolean(status?.connected && haProvider?.connected !== false)
 }
 
-export async function toggleWidgetDevice(deviceId: string): Promise<void> {
-  await callCommand('control_device', { device_name: deviceId, action: 'toggle' })
+export async function setWidgetDeviceState(deviceId: string, turnOn: boolean): Promise<void> {
+  await callCommand('control_device', { device_name: deviceId, action: turnOn ? 'on' : 'off' })
 }
