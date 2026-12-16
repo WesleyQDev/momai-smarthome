@@ -17,6 +17,34 @@ const {
 // persistence surface allowed by the extension platform contract.
 const ENCRYPTION_KEY_STORAGE_KEY = 'smarthome_encryption_key';
 
+// Connection ids are used as keys in a plain object map persisted in the host
+// store. Keep them to a conservative character set and explicitly reject
+// prototype-polluting names.
+const CONNECTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const FORBIDDEN_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function errorMessage(err) {
+  return err && err.message ? err.message : String(err);
+}
+
+function isForbiddenId(id) {
+  return typeof id !== 'string' || FORBIDDEN_IDS.has(id.toLowerCase());
+}
+
+function validateConnectionId(id) {
+  if (isForbiddenId(id)) {
+    throw new Error(`Id de conexão inválido ou reservado: ${String(id)}`);
+  }
+  if (!CONNECTION_ID_PATTERN.test(id)) {
+    throw new Error(`Id de conexão contém caracteres inválidos: ${String(id)}`);
+  }
+  return id;
+}
+
+function isValidConnectionId(id) {
+  return !isForbiddenId(id) && CONNECTION_ID_PATTERN.test(id);
+}
+
 // The legacy key was a fixed constant shipped in code (public, not a secret).
 // It only READS credentials created by old versions; on read, getConnection
 // re-encrypts with the real key (.encryption-key / ENCRYPTION_KEY).
@@ -31,7 +59,9 @@ function resolveLegacyKey() {
       const content = fs.readFileSync(file, 'utf8').trim();
       if (content) return content;
     }
-  } catch {}
+  } catch (err) {
+    console.warn('[TokenManager] Erro ao ler arquivo de chave legada:', errorMessage(err));
+  }
   return null;
 }
 
@@ -39,7 +69,9 @@ class TokenManager {
   _attachedBridge = null
   encryptionSecret: string = ''
   _legacyDone = false
+  _legacyPromise = null
   _keyPromise = null
+  _connectionsMutex: Promise<any> = Promise.resolve()
 
   constructor(bridge = null) {
     // Backward compatible: anything without a storage area is ignored and the
@@ -53,20 +85,46 @@ class TokenManager {
       this._attachedBridge = bridge;
       this.encryptionSecret = process.env.ENCRYPTION_KEY || '';
       this._keyPromise = null;
+      this._legacyPromise = null;
+      this._legacyDone = false;
     }
     return this;
+  }
+
+  // Serializes every read-modify-write of the connections map. The chain is
+  // kept alive after errors so a failed mutation does not block later ones.
+  _withConnectionsLock(fn) {
+    const run = this._connectionsMutex.then(fn, fn);
+    this._connectionsMutex = run.then(() => {}, () => {});
+    return run;
   }
 
   async _store() {
     const bridge = this._attachedBridge || resolveBridge();
     await this._ensureKey();
-    if (!this._legacyDone) {
-      this._legacyDone = true;
-      try {
-        await importLegacyState({ bridge });
-      } catch {}
-    }
+    await this._ensureLegacyImported(bridge);
     return bridge;
+  }
+
+  async _ensureLegacyImported(bridge) {
+    if (this._legacyDone) return;
+    if (!this._legacyPromise) {
+      this._legacyPromise = importLegacyState({
+        bridge,
+        encrypt: (data) => this.encrypt(data)
+      }).then((result) => {
+        // Mark as done only after the import completed successfully. A
+        // transient failure must be retried on the next storage operation.
+        this._legacyDone = true;
+        this._legacyPromise = null;
+        return result;
+      }, (err) => {
+        this._legacyPromise = null;
+        console.error('[TokenManager] Falha ao importar estado legado:', errorMessage(err));
+        throw err;
+      });
+    }
+    await this._legacyPromise;
   }
 
   async _ensureKey() {
@@ -80,39 +138,81 @@ class TokenManager {
     return this._keyPromise;
   }
 
+  // Persist a key and confirm the write with a read-back before it is ever
+  // used. A failed or unconfirmed write must propagate instead of leaving an
+  // ephemeral key only in memory.
+  async _persistKey(bridge, key) {
+    try {
+      await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, key);
+    } catch (err) {
+      console.error('[TokenManager] Falha ao persistir chave de criptografia:', errorMessage(err));
+      throw err;
+    }
+    let confirmed;
+    try {
+      confirmed = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+    } catch (err) {
+      console.error('[TokenManager] Falha ao confirmar chave de criptografia após escrita:', errorMessage(err));
+      throw err;
+    }
+    if (confirmed !== key) {
+      const err = new Error('Chave de criptografia não confirmada após escrita no storage');
+      console.error('[TokenManager]', err.message);
+      throw err;
+    }
+  }
+
   // Resolution order: env override -> host store -> one-time migration from a
   // legacy .encryption-key file -> newly generated key stored in the host
   // store. The extension never writes the key to disk anymore.
+  //
+  // A storage read error is fail-closed: never treat it as "key missing" and
+  // never generate/overwrite a key in that case.
   async _resolveKey() {
     const bridge = this._attachedBridge || resolveBridge();
+    let stored;
     try {
-      const stored = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
-      if (typeof stored === 'string' && stored.trim()) {
-        this.encryptionSecret = stored.trim();
-        return this.encryptionSecret;
+      stored = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao ler chave de criptografia do storage:', errorMessage(err));
+      throw err;
+    }
+
+    if (stored !== null && stored !== undefined) {
+      if (typeof stored === 'string') {
+        const trimmed = stored.trim();
+        if (trimmed) {
+          this.encryptionSecret = trimmed;
+          return trimmed;
+        }
+        // Empty/whitespace means the key is genuinely absent.
+      } else {
+        const err = new Error('Chave de criptografia armazenada em formato inválido');
+        console.error('[TokenManager]', err.message);
+        throw err;
       }
-    } catch {}
+    }
 
     for (const keyPath of this._legacyKeyPaths()) {
+      let existing = null;
       try {
         if (fs.existsSync(keyPath)) {
-          const existing = fs.readFileSync(keyPath, 'utf8').trim();
-          if (existing) {
-            this.encryptionSecret = existing;
-            try {
-              await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, existing);
-            } catch {}
-            return existing;
-          }
+          existing = fs.readFileSync(keyPath, 'utf8').trim();
         }
-      } catch {}
+      } catch (err) {
+        console.warn('[TokenManager] Erro ao ler chave de criptografia legada:', keyPath, errorMessage(err));
+        continue;
+      }
+      if (existing) {
+        await this._persistKey(bridge, existing);
+        this.encryptionSecret = existing;
+        return existing;
+      }
     }
 
     const key = crypto.randomBytes(32).toString('hex');
+    await this._persistKey(bridge, key);
     this.encryptionSecret = key;
-    try {
-      await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, key);
-    } catch {}
     return key;
   }
 
@@ -166,81 +266,157 @@ class TokenManager {
 
   async _readConnections() {
     const bridge = await this._store();
+    let raw;
     try {
-      return (await bridge.storage.get(CONNECTIONS_KEY)) || {};
-    } catch {
-      return {};
+      raw = await bridge.storage.get(CONNECTIONS_KEY);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao ler conexões do storage:', errorMessage(err));
+      throw err;
     }
+    if (raw === null || raw === undefined) return {};
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+      const err = new Error('Formato inválido para o mapa de conexões no storage');
+      console.error('[TokenManager]', err.message);
+      throw err;
+    }
+    const map = {};
+    for (const key of Object.keys(raw)) {
+      if (!isValidConnectionId(key)) {
+        console.warn('[TokenManager] Ignorando id de conexão inválido no storage:', String(key));
+        continue;
+      }
+      const row = raw[key];
+      if (row && typeof row === 'object') {
+        map[key] = row;
+      }
+    }
+    return map;
   }
 
   async _writeConnections(map) {
     const bridge = await this._store();
-    await bridge.storage.set(CONNECTIONS_KEY, map);
+    try {
+      await bridge.storage.set(CONNECTIONS_KEY, map);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao salvar conexões no storage:', errorMessage(err));
+      throw err;
+    }
   }
 
   async saveConnection(id, providerType, config, name, email) {
-    const map = await this._readConnections();
-    map[id] = {
-      id,
-      provider_type: providerType,
-      name,
-      user_email: email,
-      config: this.encrypt(config),
-      auto_connect: 1,
-      updated_at: new Date().toISOString()
-    };
-    await this._writeConnections(map);
+    validateConnectionId(id);
+    await this._withConnectionsLock(async () => {
+      const map = await this._readConnections();
+      map[id] = {
+        id,
+        provider_type: providerType,
+        name,
+        user_email: email,
+        config: this.encrypt(config),
+        auto_connect: 1,
+        updated_at: new Date().toISOString()
+      };
+      await this._writeConnections(map);
+    });
   }
 
   async getLastCredentials() {
     const bridge = await this._store();
+    let stored;
     try {
-      const stored = await bridge.storage.get(LAST_CREDENTIALS_KEY);
-      if (stored) return stored;
-    } catch {}
-    try {
-      // The legacy file is only a pre-migration fallback: after the one-time
-      // import ran, an empty store means the credential was cleared on
-      // purpose and must not be resurrected from the old file.
-      const imported = await bridge.storage.get(LEGACY_IMPORT_KEY);
-      if (!imported) {
-        const credsPath = legacyCredentialsPath();
-        if (fs.existsSync(credsPath)) {
-          return JSON.parse(fs.readFileSync(credsPath, 'utf8'));
-        }
+      stored = await bridge.storage.get(LAST_CREDENTIALS_KEY);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao ler last_credentials do storage:', errorMessage(err));
+      throw err;
+    }
+    if (stored) {
+      const { config: creds, migrated } = this._configFromRecord(stored, 'last_credentials');
+      if (!creds) {
+        console.error('[TokenManager] Falha ao descriptografar last_credentials armazenado; ignorando registro');
+        return null;
       }
-    } catch {}
+      if (migrated) {
+        await this.setLastCredentials(creds);
+      }
+      return creds;
+    }
+
+    // The legacy file is only a pre-migration fallback: after the one-time
+    // import ran, an empty store means the credential was cleared on
+    // purpose and must not be resurrected from the old file.
+    let imported;
+    try {
+      imported = await bridge.storage.get(LEGACY_IMPORT_KEY);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao ler flag de importação legada:', errorMessage(err));
+      throw err;
+    }
+    if (!imported) {
+      const credsPath = legacyCredentialsPath();
+      try {
+        if (fs.existsSync(credsPath)) {
+          const parsed = JSON.parse(fs.readFileSync(credsPath, 'utf8'));
+          if (parsed && typeof parsed === 'object' && (parsed.url || parsed.token)) {
+            await this.setLastCredentials(parsed);
+            try {
+              fs.unlinkSync(credsPath);
+            } catch (unlinkErr) {
+              console.warn('[TokenManager] Falha ao remover last_credentials.json legado:', errorMessage(unlinkErr));
+            }
+            return parsed;
+          }
+        }
+      } catch (err) {
+        console.warn('[TokenManager] Erro ao ler last_credentials.json legado:', errorMessage(err));
+      }
+    }
     return null;
   }
 
   async setLastCredentials(creds) {
     const bridge = await this._store();
-    await bridge.storage.set(LAST_CREDENTIALS_KEY, creds);
+    const value = creds === null || creds === undefined ? null : this.encrypt(creds);
+    try {
+      await bridge.storage.set(LAST_CREDENTIALS_KEY, value);
+    } catch (err) {
+      console.error('[TokenManager] Erro ao salvar last_credentials no storage:', errorMessage(err));
+      throw err;
+    }
   }
 
   async clearLastCredentials() {
     const bridge = await this._store();
     try {
       await bridge.storage.set(LAST_CREDENTIALS_KEY, null);
-    } catch {}
+    } catch (err) {
+      console.error('[TokenManager] Erro ao limpar last_credentials no storage:', errorMessage(err));
+      throw err;
+    }
     try {
       const credsPath = legacyCredentialsPath();
       if (fs.existsSync(credsPath)) fs.unlinkSync(credsPath);
-    } catch {}
+    } catch (err) {
+      console.warn('[TokenManager] Falha ao remover last_credentials.json legado:', errorMessage(err));
+    }
   }
 
-  _configFromRecord(storedConfig) {
+  _configFromRecord(storedConfig, contextLabel = '') {
     // Accepts the encrypted envelope (object or JSON string) and legacy
     // plaintext configs. Returns { config, migrated }.
     let payload = storedConfig;
     if (typeof payload === 'string') {
       try {
         payload = JSON.parse(payload);
-      } catch {
+      } catch (parseErr) {
         if (payload.includes('http') || payload.includes('token')) {
           try {
             return { config: JSON.parse(payload), migrated: true };
-          } catch {}
+          } catch (innerErr) {
+            console.warn(
+              `[TokenManager] Config legada em texto inválida${contextLabel ? ` (${contextLabel})` : ''}:`,
+              errorMessage(innerErr)
+            );
+          }
         }
         return { config: null, migrated: false };
       }
@@ -248,20 +424,35 @@ class TokenManager {
     if (payload && payload.encryptedData && payload.iv && payload.authTag) {
       try {
         return { config: this.decrypt(payload), migrated: false };
-      } catch {
+      } catch (decryptErr) {
         for (const kPath of this._legacyKeyPaths()) {
           try {
-            if (fs.existsSync(kPath)) {
-              const fileKey = fs.readFileSync(kPath, 'utf8').trim();
-              if (fileKey) return { config: this.decrypt(payload, fileKey), migrated: true };
-            }
-          } catch {}
+            if (!fs.existsSync(kPath)) continue;
+          } catch (fsErr) {
+            console.warn('[TokenManager] Erro ao verificar chave legada:', kPath, errorMessage(fsErr));
+            continue;
+          }
+          let fileKey = '';
+          try {
+            fileKey = fs.readFileSync(kPath, 'utf8').trim();
+          } catch (readErr) {
+            console.warn('[TokenManager] Erro ao ler chave legada:', kPath, errorMessage(readErr));
+            continue;
+          }
+          if (!fileKey) continue;
+          try {
+            return { config: this.decrypt(payload, fileKey), migrated: true };
+          } catch (wrongKeyErr) {
+            // Wrong candidate key: benign, try the next legacy location.
+          }
         }
         const legacyKey = resolveLegacyKey();
         if (legacyKey) {
           try {
             return { config: this.decrypt(payload, legacyKey), migrated: true };
-          } catch {}
+          } catch (wrongLegacyKeyErr) {
+            // Legacy key present but does not decrypt this payload.
+          }
         }
         return { config: null, migrated: false };
       }
@@ -273,46 +464,48 @@ class TokenManager {
   }
 
   async getConnection(id) {
+    validateConnectionId(id);
     const map = await this._readConnections();
+    if (!Object.prototype.hasOwnProperty.call(map, id)) return null;
     const row = map[id];
     if (!row) return null;
 
-    const { config, migrated } = this._configFromRecord(row.config);
+    const { config, migrated } = this._configFromRecord(row.config, id);
 
     let resolved = config;
     let needsWrite = migrated;
     if (!resolved) {
       try {
-        const storedKey = await (await this._store()).storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+        const bridge = await this._store();
+        const storedKey = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
         if (typeof storedKey === 'string' && storedKey.trim() && storedKey.trim() !== this.encryptionSecret) {
           this.encryptionSecret = storedKey.trim();
-          const retry = this._configFromRecord(row.config);
+          const retry = this._configFromRecord(row.config, id);
           if (retry.config) {
             resolved = retry.config;
             needsWrite = retry.migrated;
           }
         }
-      } catch {}
+      } catch (err) {
+        console.error(`[TokenManager] Erro ao recarregar chave para conexão ${id}:`, errorMessage(err));
+        throw err;
+      }
     }
     if (!resolved) {
-      const lastCreds = await this.getLastCredentials();
-      if (lastCreds && lastCreds.url && lastCreds.token) {
-        resolved = { url: lastCreds.url, token: lastCreds.token };
-        needsWrite = true;
-      } else {
-        console.error('[TokenManager] Erro ao descriptografar config da conexão', id);
-        return null;
-      }
+      // Fail closed per connection: never substitute another connection's
+      // last_credentials into a row that could not be decrypted.
+      console.error('[TokenManager] Falha ao descriptografar config da conexão; ignorando conexão:', id);
+      return null;
     }
 
     if (needsWrite) {
-      try {
+      await this._withConnectionsLock(async () => {
         const fresh = await this._readConnections();
-        if (fresh[id]) {
+        if (Object.prototype.hasOwnProperty.call(fresh, id) && fresh[id]) {
           fresh[id] = { ...fresh[id], config: this.encrypt(resolved), updated_at: new Date().toISOString() };
           await this._writeConnections(fresh);
         }
-      } catch {}
+      });
     }
 
     return {
@@ -329,7 +522,7 @@ class TokenManager {
   async listConnections() {
     const map = await this._readConnections();
     return Object.values(map)
-      .filter((row) => row && row.auto_connect !== 0)
+      .filter((row) => row && row.auto_connect !== 0 && isValidConnectionId(row.id))
       .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
       .map((row) => ({
         id: row.id,
@@ -343,53 +536,95 @@ class TokenManager {
 
   async getLastConnection() {
     const map = await this._readConnections();
-    const rows = Object.values(map);
+    const rows = Object.values(map).filter((row) => row && isValidConnectionId(row.id));
     if (rows.length === 0) return null;
     rows.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+    // Explicit, tested semantics: this is used by the UI to pre-fill the
+    // connection form and intentionally recovers the most recent saved
+    // credential even after an explicit disconnect (auto_connect = 0).
+    // Auto-reconnect is governed by listConnections/init, which filter
+    // auto_connect !== 0.
     return this.getConnection(rows[0].id);
   }
 
   async deactivateAllConnections() {
-    const map = await this._readConnections();
-    for (const row of Object.values(map)) {
-      if (row) row.auto_connect = 0;
-    }
-    await this._writeConnections(map);
+    await this._withConnectionsLock(async () => {
+      const map = await this._readConnections();
+      for (const row of Object.values(map)) {
+        if (row) row.auto_connect = 0;
+      }
+      await this._writeConnections(map);
+    });
     const bridge = await this._store();
+    if (!bridge.collections || typeof bridge.collections.clear !== 'function') {
+      console.warn('[TokenManager] Bridge sem collections.clear; cache de entidades não foi limpo');
+      return;
+    }
     try {
       await bridge.collections.clear(ENTITIES_COLLECTION, { olderThanMs: -1 });
-    } catch {}
+    } catch (err) {
+      console.error('[TokenManager] Erro ao limpar cache de entidades:', errorMessage(err));
+      throw err;
+    }
+  }
+
+  async _deleteEntityRows(bridge, connectionId) {
+    const collections = bridge.collections;
+    if (!collections || typeof collections.list !== 'function' || typeof collections.remove !== 'function') {
+      throw new Error('Bridge de storage não suporta collections.list/remove');
+    }
+    for (;;) {
+      let rows;
+      try {
+        rows = await collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500 });
+      } catch (err) {
+        console.error(`[TokenManager] Erro ao listar cache de entidades (${connectionId}):`, errorMessage(err));
+        throw err;
+      }
+      if (!rows || rows.length === 0) break;
+      for (const row of rows) {
+        try {
+          await collections.remove(ENTITIES_COLLECTION, row._rowId);
+        } catch (err) {
+          console.error(
+            `[TokenManager] Erro ao remover entidade em cache (${connectionId}, row ${row && row._rowId}):`,
+            errorMessage(err)
+          );
+          throw err;
+        }
+      }
+    }
   }
 
   async removeConnection(id) {
-    const map = await this._readConnections();
-    delete map[id];
-    await this._writeConnections(map);
+    validateConnectionId(id);
+    await this._withConnectionsLock(async () => {
+      const map = await this._readConnections();
+      delete map[id];
+      await this._writeConnections(map);
+    });
     const bridge = await this._store();
-    try {
-      const rows = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: id }, limit: 500 });
-      for (const row of rows) {
-        try {
-          await bridge.collections.remove(ENTITIES_COLLECTION, row._rowId);
-        } catch {}
-      }
-    } catch {}
+    if (!bridge.collections) {
+      console.warn(`[TokenManager] Bridge sem collections; cache da conexão ${id} não foi limpo`);
+      return;
+    }
+    await this._deleteEntityRows(bridge, id);
   }
 
   async cacheEntities(connectionId, entities) {
+    validateConnectionId(connectionId);
     const bridge = await this._store();
-    try {
-      const existing = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500 });
-      for (const row of existing) {
-        try {
-          await bridge.collections.remove(ENTITIES_COLLECTION, row._rowId);
-        } catch {}
-      }
-    } catch {}
+    // Remove all previous rows for this connection paginating through every
+    // page (the collection API returns at most 500 rows per call).
+    await this._deleteEntityRows(bridge, connectionId);
 
+    const collections = bridge.collections;
+    if (!collections || typeof collections.insert !== 'function') {
+      throw new Error('Bridge de storage não suporta collections.insert');
+    }
     for (const e of entities || []) {
       try {
-        await bridge.collections.insert(ENTITIES_COLLECTION, {
+        await collections.insert(ENTITIES_COLLECTION, {
           connection_id: connectionId,
           entity_id: e.id,
           name: e.name,
@@ -400,11 +635,18 @@ class TokenManager {
           attributes: e.attributes || {},
           online: e.online ? 1 : 0
         });
-      } catch {}
+      } catch (err) {
+        console.error(
+          `[TokenManager] Erro ao inserir entidade em cache (${connectionId}, ${e && e.id}):`,
+          errorMessage(err)
+        );
+        throw err;
+      }
     }
   }
 
   async getCachedEntities(connectionId) {
+    validateConnectionId(connectionId);
     const bridge = await this._store();
     const out = [];
     let offset = 0;
@@ -412,8 +654,9 @@ class TokenManager {
       let rows = [];
       try {
         rows = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500, offset });
-      } catch {
-        break;
+      } catch (err) {
+        console.error(`[TokenManager] Erro ao ler cache de entidades (${connectionId}):`, errorMessage(err));
+        throw err;
       }
       if (!rows || rows.length === 0) break;
       for (const r of rows) {

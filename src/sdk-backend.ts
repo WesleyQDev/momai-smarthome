@@ -15,6 +15,10 @@ const LAST_CREDENTIALS_KEY = 'smarthome_last_credentials'
 const LEGACY_IMPORT_KEY = 'smarthome_legacy_imported'
 const ENTITIES_COLLECTION = 'cached_entities'
 
+function errorMessage(err) {
+  return err && err.message ? err.message : String(err)
+}
+
 function defaultDataDir() {
   return (
     process.env.MOMAI_EXTENSION_STORAGE_DIR ||
@@ -29,8 +33,8 @@ function legacyCredentialsPath() {
 }
 
 // In-memory bridge with the same shape the worker uses (storage get/set plus
-// the collections subset TokenManager needs). Used by unit tests and as a
-// last-resort fallback outside the host.
+// the collections subset TokenManager needs). Used by unit tests and as an
+// explicit last-resort fallback under test/development context only.
 function createMemoryBridge() {
   const kv = new Map()
   const tables = new Map()
@@ -104,7 +108,7 @@ function getWorkerBridge() {
       try {
         if (typeof process.send === 'function') process.send(msg)
       } catch (err) {
-        console.warn('[sdk-backend] IPC send error:', err && err.message ? err.message : err)
+        console.warn('[sdk-backend] IPC send error:', errorMessage(err))
       }
     },
     onResponse: (fn) => {
@@ -119,11 +123,23 @@ function routeStorageResponse(msg) {
   try {
     if (typeof storageResponseListener === 'function') storageResponseListener(msg)
   } catch (err) {
-    console.warn('[sdk-backend] Erro ao rotear storage-response:', err)
+    console.warn('[sdk-backend] Erro ao rotear storage-response:', errorMessage(err))
   }
 }
 
 let memoryFallback = null
+const syntheticBridges = new WeakMap()
+
+// Explicit test/development opt-in for the ephemeral memory bridge. Unit tests
+// (`*.test.ts`, `test-runner.ts`) are also detected via the entry script name;
+// production workers without IPC/momai storage must fail loudly instead of
+// silently losing persisted state.
+function isTestContext() {
+  if (process.env.NODE_ENV === 'test') return true
+  if (process.env.MOMAI_SMARTHOME_ALLOW_MEMORY_BRIDGE === '1') return true
+  const entry = process.argv[1] ? path.basename(process.argv[1]) : ''
+  return /(^|[._-])test([._-]|$)/i.test(entry) || /test-runner/i.test(entry)
+}
 
 // Explicit momai (pool-style callers and tests) wins when it carries a usable
 // key-value area, otherwise the worker IPC singleton or an ephemeral memory
@@ -137,10 +153,23 @@ function resolveBridge(explicitMomai) {
     typeof explicitMomai.storage.set === 'function'
   if (usable && explicitMomai.collections) return explicitMomai
   if (usable) {
-    const memoryCollections = createMemoryBridge().collections
-    return { storage: explicitMomai.storage, collections: memoryCollections }
+    // Memoize the synthetic collections per momai instance: a fresh in-memory
+    // collection on every call would silently drop cached entities.
+    let cached = syntheticBridges.get(explicitMomai)
+    if (!cached) {
+      const memory = createMemoryBridge()
+      cached = { storage: explicitMomai.storage, collections: memory.collections }
+      syntheticBridges.set(explicitMomai, cached)
+      console.warn('[sdk-backend] momai.storage sem collections; usando collections sintéticas em memória para esta instância')
+    }
+    return cached
   }
   if (typeof process.send === 'function') return getWorkerBridge()
+  if (!isTestContext()) {
+    throw new Error(
+      'Nenhum bridge de storage MomAI disponível (momai.storage ou IPC do worker ausente); recusando fallback silencioso para memória'
+    )
+  }
   if (!memoryFallback) memoryFallback = createMemoryBridge()
   return memoryFallback
 }
@@ -148,32 +177,87 @@ function resolveBridge(explicitMomai) {
 // One-time import of the legacy JSON credentials file into the SDK store.
 // The old better-sqlite3 database is deliberately not read: extensions must
 // persist only through the host-owned store.
-async function importLegacyState({ bridge } = {}) {
+//
+// `encrypt` is supplied by TokenManager so the imported credential is stored
+// with the same encrypted envelope as the connections. Without it (direct
+// legacy callers/tests) the parsed value is kept as-is. The legacy plaintext
+// file is removed after a successful import.
+async function importLegacyState({ bridge, encrypt } = {}) {
+  if (!bridge || !bridge.storage) {
+    throw new Error('importLegacyState requer um bridge com storage')
+  }
   const store = bridge.storage
+  let imported
   try {
-    if (await store.get(LEGACY_IMPORT_KEY)) return { imported: false, reason: 'already' }
-  } catch {
-    return { imported: false, reason: 'unavailable' }
+    imported = await store.get(LEGACY_IMPORT_KEY)
+  } catch (err) {
+    console.error('[sdk-backend] Erro ao ler flag de importação legada:', errorMessage(err))
+    throw err
+  }
+  if (imported) return { imported: false, reason: 'already' }
+
+  let existing
+  try {
+    existing = await store.get(LAST_CREDENTIALS_KEY)
+  } catch (err) {
+    console.error('[sdk-backend] Erro ao verificar last_credentials no storage:', errorMessage(err))
+    throw err
   }
 
   let importedCredentials = false
-  try {
-    const existing = await store.get(LAST_CREDENTIALS_KEY)
-    if (!existing) {
-      const credsPath = legacyCredentialsPath()
-      if (fs.existsSync(credsPath)) {
-        await store.set(LAST_CREDENTIALS_KEY, JSON.parse(fs.readFileSync(credsPath, 'utf8')))
+  const credsPath = legacyCredentialsPath()
+  if (!existing) {
+    let raw = null
+    try {
+      if (fs.existsSync(credsPath)) raw = fs.readFileSync(credsPath, 'utf8')
+    } catch (err) {
+      console.warn('[sdk-backend] Erro ao ler last_credentials.json legado:', errorMessage(err))
+    }
+    if (raw) {
+      let parsed = null
+      try {
+        parsed = JSON.parse(raw)
+      } catch (err) {
+        console.error('[sdk-backend] last_credentials.json legado inválido:', errorMessage(err))
+      }
+      if (parsed && typeof parsed === 'object') {
+        let value = parsed
+        if (typeof encrypt === 'function') {
+          try {
+            value = encrypt(parsed)
+          } catch (err) {
+            console.error('[sdk-backend] Erro ao criptografar credencial legada:', errorMessage(err))
+            throw err
+          }
+        }
+        try {
+          await store.set(LAST_CREDENTIALS_KEY, value)
+        } catch (err) {
+          console.error('[sdk-backend] Erro ao salvar credencial legada no storage:', errorMessage(err))
+          throw err
+        }
         importedCredentials = true
+        try {
+          fs.unlinkSync(credsPath)
+        } catch (err) {
+          console.warn('[sdk-backend] Falha ao remover last_credentials.json legado:', errorMessage(err))
+        }
       }
     }
-  } catch {
-    importedCredentials = false
+  } else {
+    // Store already has credentials: remove any stale legacy plaintext file.
+    try {
+      if (fs.existsSync(credsPath)) fs.unlinkSync(credsPath)
+    } catch (err) {
+      console.warn('[sdk-backend] Falha ao remover last_credentials.json legado:', errorMessage(err))
+    }
   }
 
   try {
     await store.set(LEGACY_IMPORT_KEY, true)
-  } catch {
-    return { imported: false, reason: 'unavailable' }
+  } catch (err) {
+    console.error('[sdk-backend] Erro ao salvar flag de importação legada:', errorMessage(err))
+    throw err
   }
   return { imported: importedCredentials }
 }
@@ -187,6 +271,7 @@ module.exports = {
   getWorkerBridge,
   routeStorageResponse,
   resolveBridge,
+  isTestContext,
   importLegacyState,
   legacyCredentialsPath
 }
