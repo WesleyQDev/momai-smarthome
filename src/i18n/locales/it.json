@@ -57,8 +57,6 @@
   "device.closed": "Chiuso",
   "device.locked": "Bloccato",
   "device.unlocked": "Sbloccato",
-  "device.trancado": "Bloccato",
-  "device.destrancado": "Sbloccato",
   "device.playing": "In riproduzione",
   "device.paused": "In pausa",
   "device.online": "Online",
@@ -230,5 +228,12 @@
   "widget.status.limit": "Dispositivi max",
   "widget.toggles.title": "Interruttori rapidi",
   "widget.toggles.loading": "Caricamento…",
-  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi."
+  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi.",
+  "errors.httpError": "Richiesta non riuscita (HTTP {status})",
+  "errors.commandFailed": "Impossibile eseguire il comando",
+  "errors.loadFailed": "Impossibile caricare i dispositivi",
+  "status.stale": "Non aggiornato",
+  "widget.errors.loadFailed": "Impossibile caricare i dispositivi.",
+  "widget.errors.commandFailed": "Impossibile eseguire il comando.",
+  "widget.overflow": "+{count}"
 }

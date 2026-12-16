@@ -57,8 +57,6 @@
   "device.closed": "Closed",
   "device.locked": "Locked",
   "device.unlocked": "Unlocked",
-  "device.trancado": "Locked",
-  "device.destrancado": "Unlocked",
   "device.playing": "Playing",
   "device.paused": "Paused",
   "device.online": "Online",
@@ -230,5 +228,12 @@
   "widget.status.limit": "Max devices",
   "widget.toggles.title": "Quick toggles",
   "widget.toggles.loading": "Loading toggles…",
-  "widget.toggles.needsSetup": "Add again from the Gallery and select devices."
+  "widget.toggles.needsSetup": "Add again from the Gallery and select devices.",
+  "errors.httpError": "Request failed (HTTP {status})",
+  "errors.commandFailed": "Failed to execute command",
+  "errors.loadFailed": "Failed to load devices",
+  "status.stale": "Outdated",
+  "widget.errors.loadFailed": "Failed to load devices.",
+  "widget.errors.commandFailed": "Failed to execute command.",
+  "widget.overflow": "+{count}"
 }

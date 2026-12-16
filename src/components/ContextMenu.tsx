@@ -28,6 +28,7 @@ export default function ContextMenu({
   minWidth = 140
 }: ContextMenuProps): React.ReactElement | null {
   const menuRef = useRef<HTMLDivElement>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
   const [pos, setPos] = useState({ top: y, left: x })
 
   useLayoutEffect(() => {
@@ -50,6 +51,11 @@ export default function ContextMenu({
   }, [x, y, items.length])
 
   useEffect(() => {
+    const firstEnabled = itemRefs.current.find((el) => el && !el.disabled)
+    firstEnabled?.focus()
+  }, [])
+
+  useEffect(() => {
     let active = true
 
     const handleClickOutside = (event: MouseEvent) => {
@@ -61,6 +67,7 @@ export default function ContextMenu({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
         onClose()
       }
     }
@@ -83,6 +90,32 @@ export default function ContextMenu({
 
   if (!items || items.length === 0) return null
 
+  const focusByOffset = (offset: number) => {
+    const enabled = itemRefs.current.filter((el): el is HTMLButtonElement => Boolean(el && !el.disabled))
+    if (enabled.length === 0) return
+    const currentIndex = enabled.findIndex((el) => el === document.activeElement)
+    const nextIndex = currentIndex < 0
+      ? (offset > 0 ? 0 : enabled.length - 1)
+      : (currentIndex + offset + enabled.length) % enabled.length
+    enabled[nextIndex]?.focus()
+  }
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      focusByOffset(1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      focusByOffset(-1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      focusByOffset(1)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      focusByOffset(-1)
+    }
+  }
+
   const content = (
     <div
       ref={menuRef}
@@ -100,6 +133,7 @@ export default function ContextMenu({
         e.preventDefault()
         e.stopPropagation()
       }}
+      onKeyDown={handleMenuKeyDown}
     >
       <div className="flex flex-col gap-0.5">
         {items.map((item, idx) => {
@@ -107,6 +141,8 @@ export default function ContextMenu({
             return (
               <div
                 key={item.id || idx}
+                role="menuitem"
+                aria-disabled="true"
                 className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-text-muted/40 cursor-not-allowed rounded-md select-none"
               >
                 <span className="truncate">{item.label}</span>
@@ -122,13 +158,20 @@ export default function ContextMenu({
           return (
             <button
               key={item.id || idx}
+              ref={(el) => {
+                itemRefs.current[idx] = el
+              }}
               type="button"
               role="menuitem"
               onClick={() => {
                 item.onClick()
                 onClose()
               }}
-              className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-text hover:bg-input/80 hover:text-accent rounded-md transition-colors cursor-pointer text-left w-full group focus:outline-none focus:bg-input/80 focus:text-accent"
+              className={`flex items-center justify-between gap-3 px-3 py-1.5 text-xs rounded-md transition-colors cursor-pointer text-left w-full group focus:outline-none focus:bg-input/80 ${
+                item.danger
+                  ? 'text-red-500 hover:bg-red-500/10 hover:text-red-400 focus:text-red-400'
+                  : 'text-text hover:bg-input/80 hover:text-accent focus:text-accent'
+              }`}
             >
               <span className="truncate">{item.label}</span>
               {item.shortcut && (

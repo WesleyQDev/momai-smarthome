@@ -57,8 +57,6 @@
   "device.closed": "Fermé",
   "device.locked": "Verrouillé",
   "device.unlocked": "Déverrouillé",
-  "device.trancado": "Verrouillé",
-  "device.destrancado": "Déverrouillé",
   "device.playing": "Lecture en cours",
   "device.paused": "En pause",
   "device.online": "En ligne",
@@ -230,5 +228,12 @@
   "widget.status.limit": "Appareils max",
   "widget.toggles.title": "Raccourcis",
   "widget.toggles.loading": "Chargement…",
-  "widget.toggles.needsSetup": "Ajoutez à nouveau depuis la Galerie et choisissez des appareils."
+  "widget.toggles.needsSetup": "Ajoutez à nouveau depuis la Galerie et choisissez des appareils.",
+  "errors.httpError": "Échec de la requête (HTTP {status})",
+  "errors.commandFailed": "Échec de l'exécution de la commande",
+  "errors.loadFailed": "Échec du chargement des appareils",
+  "status.stale": "Obsolète",
+  "widget.errors.loadFailed": "Impossible de charger les appareils.",
+  "widget.errors.commandFailed": "Impossible d'exécuter la commande.",
+  "widget.overflow": "+{count}"
 }

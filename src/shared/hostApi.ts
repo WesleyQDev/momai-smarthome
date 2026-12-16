@@ -14,7 +14,9 @@ export function getApiBaseUrl(): string {
     const host = (window as any)?.momaiAPI || (window as any)?.api
     const base = host?.getApiBaseUrl?.()
     if (base) return String(base).replace(/\/+$/, '')
-  } catch {}
+  } catch (err) {
+    console.warn('[smarthome-host] api_base_url_failed', err)
+  }
   return DEFAULT_API_BASE
 }
 
@@ -22,7 +24,8 @@ export function getSessionToken(): string {
   try {
     const host = (window as any)?.momaiAPI || (window as any)?.api
     return String(host?.getSessionToken?.() || '')
-  } catch {
+  } catch (err) {
+    console.warn('[smarthome-host] session_token_failed', err)
     return ''
   }
 }
@@ -55,7 +58,7 @@ export function extFetch(path: string, body?: unknown, timeoutMs = EXT_FETCH_TIM
           ok: false,
           success: false,
           ...data,
-          error: data?.error || data?.message || `HTTP ${response.status}`
+          error: data?.error || data?.message || translateSh('errors.httpError', { status: response.status })
         }
       }
       return data
@@ -64,9 +67,10 @@ export function extFetch(path: string, body?: unknown, timeoutMs = EXT_FETCH_TIM
       const aborted = err && (err.name === 'AbortError' || err.code === 'ABORT_ERR' || err.code === 20)
       return {
         ok: false,
+        success: false,
         error: aborted
           ? translateSh('panel.timeout')
-          : (err?.message || translateSh('panel.networkError'))
+          : translateSh('panel.networkError')
       }
     })
     .finally(() => clearTimeout(timer))

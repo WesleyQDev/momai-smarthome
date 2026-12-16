@@ -474,7 +474,6 @@ export function getDomainSvgIcon(domain: string, size = 20, color = 'currentColo
 export function getDynamicSvgIcon(device: { domain: string; name: string; attributes?: Record<string, any>; state?: Record<string, any> }, size = 20, color = 'currentColor'): React.ReactElement {
   const dc = (device.attributes?.deviceClass as string || device.state?.deviceClass as string || '').toLowerCase()
   const domain = device.domain.toLowerCase()
-  const name = device.name.toLowerCase()
 
   if (dc === 'temperature') return <SvgClimate size={size} color={color} />
   if (dc === 'humidity' || dc === 'moisture') return <SvgDrop size={size} color={color} />
@@ -489,18 +488,8 @@ export function getDynamicSvgIcon(device: { domain: string; name: string; attrib
   if (dc === 'speed' || dc === 'wind_speed') return <SvgWind size={size} color={color} />
   if (dc === 'gas' || dc === 'co' || dc === 'co2' || dc === 'smoke') return <SvgAlert size={size} color={color} />
   if (dc === 'signal_strength') return <SvgSignal size={size} color={color} />
-
-  if (name.includes('amanhecer') || name.includes('dawn') || name.includes('nascer')) return <SvgSunrise size={size} color={color} />
-  if (name.includes('anoitecer') || name.includes('dusk') || name.includes('pôr') || name.includes('por do sol')) return <SvgSunset size={size} color={color} />
-  if (name.includes('meio-dia') || name.includes('noon')) return <SvgSun size={size} color={color} />
-  if (name.includes('meia-noite') || name.includes('midnight')) return <SvgMoon size={size} color={color} />
-  if (name.includes('bateria') || name.includes('battery')) return <SvgBattery size={size} color={color} />
-  if (name.includes('temp')) return <SvgClimate size={size} color={color} />
-  if (name.includes('umidade') || name.includes('humidity')) return <SvgDrop size={size} color={color} />
-  if (name.includes('vento') || name.includes('wind')) return <SvgWind size={size} color={color} />
-  if (name.includes('pressao') || name.includes('pressão')) return <SvgGauge size={size} color={color} />
-  if (name.includes('luz') || name.includes('lamp') || name.includes('light')) return <SvgLight size={size} color={color} />
-  if (name.includes('tv') || name.includes('televisao') || name.includes('television')) return <SvgTv size={size} color={color} />
+  if (domain === 'sun') return <SvgSun size={size} color={color} />
+  if (domain === 'weather') return <SvgWeather size={size} color={color} />
 
   return getDomainSvgIcon(domain, size, color)
 }
