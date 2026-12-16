@@ -61,8 +61,6 @@ var pt_BR_default = {
   "device.closed": "Fechado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduzindo",
   "device.paused": "Pausado",
   "device.online": "Online",
@@ -234,7 +232,14 @@ var pt_BR_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Toggles r\xE1pidos",
   "widget.toggles.loading": "Carregando toggles\u2026",
-  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos."
+  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos.",
+  "errors.httpError": "Falha na requisi\xE7\xE3o (HTTP {status})",
+  "errors.commandFailed": "Falha ao executar o comando",
+  "errors.loadFailed": "Falha ao carregar dispositivos",
+  "status.stale": "Desatualizado",
+  "widget.errors.loadFailed": "Falha ao carregar dispositivos.",
+  "widget.errors.commandFailed": "Falha ao executar o comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/en-US.json
@@ -297,8 +302,6 @@ var en_US_default = {
   "device.closed": "Closed",
   "device.locked": "Locked",
   "device.unlocked": "Unlocked",
-  "device.trancado": "Locked",
-  "device.destrancado": "Unlocked",
   "device.playing": "Playing",
   "device.paused": "Paused",
   "device.online": "Online",
@@ -470,7 +473,14 @@ var en_US_default = {
   "widget.status.limit": "Max devices",
   "widget.toggles.title": "Quick toggles",
   "widget.toggles.loading": "Loading toggles\u2026",
-  "widget.toggles.needsSetup": "Add again from the Gallery and select devices."
+  "widget.toggles.needsSetup": "Add again from the Gallery and select devices.",
+  "errors.httpError": "Request failed (HTTP {status})",
+  "errors.commandFailed": "Failed to execute command",
+  "errors.loadFailed": "Failed to load devices",
+  "status.stale": "Outdated",
+  "widget.errors.loadFailed": "Failed to load devices.",
+  "widget.errors.commandFailed": "Failed to execute command.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/es.json
@@ -533,8 +543,6 @@ var es_default = {
   "device.closed": "Cerrado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduciendo",
   "device.paused": "Pausado",
   "device.online": "En l\xEDnea",
@@ -706,7 +714,14 @@ var es_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Accesos r\xE1pidos",
   "widget.toggles.loading": "Cargando accesos\u2026",
-  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos."
+  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos.",
+  "errors.httpError": "Error en la solicitud (HTTP {status})",
+  "errors.commandFailed": "Error al ejecutar el comando",
+  "errors.loadFailed": "Error al cargar dispositivos",
+  "status.stale": "Desactualizado",
+  "widget.errors.loadFailed": "No se pudieron cargar los dispositivos.",
+  "widget.errors.commandFailed": "No se pudo ejecutar el comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/de.json
@@ -769,8 +784,6 @@ var de_default = {
   "device.closed": "Geschlossen",
   "device.locked": "Verriegelt",
   "device.unlocked": "Entriegelt",
-  "device.trancado": "Verriegelt",
-  "device.destrancado": "Entriegelt",
   "device.playing": "Wiedergabe",
   "device.paused": "Pausiert",
   "device.online": "Online",
@@ -942,7 +955,14 @@ var de_default = {
   "widget.status.limit": "Max. Ger\xE4te",
   "widget.toggles.title": "Schnellschalter",
   "widget.toggles.loading": "Schalter werden geladen\u2026",
-  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen."
+  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen.",
+  "errors.httpError": "Anfrage fehlgeschlagen (HTTP {status})",
+  "errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden",
+  "errors.loadFailed": "Ger\xE4te konnten nicht geladen werden",
+  "status.stale": "Veraltet",
+  "widget.errors.loadFailed": "Ger\xE4te konnten nicht geladen werden.",
+  "widget.errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/fr.json
@@ -1005,8 +1025,6 @@ var fr_default = {
   "device.closed": "Ferm\xE9",
   "device.locked": "Verrouill\xE9",
   "device.unlocked": "D\xE9verrouill\xE9",
-  "device.trancado": "Verrouill\xE9",
-  "device.destrancado": "D\xE9verrouill\xE9",
   "device.playing": "Lecture en cours",
   "device.paused": "En pause",
   "device.online": "En ligne",
@@ -1178,7 +1196,14 @@ var fr_default = {
   "widget.status.limit": "Appareils max",
   "widget.toggles.title": "Raccourcis",
   "widget.toggles.loading": "Chargement\u2026",
-  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils."
+  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils.",
+  "errors.httpError": "\xC9chec de la requ\xEAte (HTTP {status})",
+  "errors.commandFailed": "\xC9chec de l'ex\xE9cution de la commande",
+  "errors.loadFailed": "\xC9chec du chargement des appareils",
+  "status.stale": "Obsol\xE8te",
+  "widget.errors.loadFailed": "Impossible de charger les appareils.",
+  "widget.errors.commandFailed": "Impossible d'ex\xE9cuter la commande.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/it.json
@@ -1241,8 +1266,6 @@ var it_default = {
   "device.closed": "Chiuso",
   "device.locked": "Bloccato",
   "device.unlocked": "Sbloccato",
-  "device.trancado": "Bloccato",
-  "device.destrancado": "Sbloccato",
   "device.playing": "In riproduzione",
   "device.paused": "In pausa",
   "device.online": "Online",
@@ -1414,7 +1437,14 @@ var it_default = {
   "widget.status.limit": "Dispositivi max",
   "widget.toggles.title": "Interruttori rapidi",
   "widget.toggles.loading": "Caricamento\u2026",
-  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi."
+  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi.",
+  "errors.httpError": "Richiesta non riuscita (HTTP {status})",
+  "errors.commandFailed": "Impossibile eseguire il comando",
+  "errors.loadFailed": "Impossibile caricare i dispositivi",
+  "status.stale": "Non aggiornato",
+  "widget.errors.loadFailed": "Impossibile caricare i dispositivi.",
+  "widget.errors.commandFailed": "Impossibile eseguire il comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/index.tsx
@@ -1437,32 +1467,37 @@ function resolveBaseLocale(navLang) {
   if (base === "it") return "it";
   return DEFAULT_LOCALE;
 }
-function getInitialLocale() {
+function normalizeLocale(candidate) {
+  if (!candidate) return "";
+  if (dictionaries[candidate]) return candidate;
+  return resolveBaseLocale(candidate);
+}
+var activeLocale = null;
+function setCurrentLocale(locale) {
+  const normalized = normalizeLocale(locale) || DEFAULT_LOCALE;
+  activeLocale = normalized;
+  return normalized;
+}
+function getCurrentLocale() {
   try {
     if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("momai_locale");
-      if (saved && dictionaries[saved]) return saved;
-      if (saved) return resolveBaseLocale(saved);
-      const navLang = navigator?.language || "";
-      if (navLang) return resolveBaseLocale(navLang);
+      const hostLocale = window?.__MOMAI_LOCALE__;
+      if (hostLocale) return normalizeLocale(String(hostLocale)) || DEFAULT_LOCALE;
     }
-  } catch {
+    if (activeLocale) return activeLocale;
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("momai_locale");
+      if (saved) return normalizeLocale(saved) || DEFAULT_LOCALE;
+      const navLang = navigator?.language || "";
+      if (navLang) return normalizeLocale(navLang) || DEFAULT_LOCALE;
+    }
+  } catch (err) {
+    console.warn("[smarthome-i18n] locale_read_failed", err);
   }
-  return DEFAULT_LOCALE;
+  return activeLocale || DEFAULT_LOCALE;
 }
 function translateSh(key, vars, lang) {
-  let locale = lang || DEFAULT_LOCALE;
-  if (!lang) {
-    try {
-      if (typeof window !== "undefined") {
-        const saved = window?.__MOMAI_LOCALE__ || localStorage.getItem("momai_locale");
-        if (saved && dictionaries[saved]) locale = saved;
-        else if (saved) locale = resolveBaseLocale(saved);
-        else if (navigator?.language) locale = resolveBaseLocale(navigator.language);
-      }
-    } catch {
-    }
-  }
+  const locale = lang ? normalizeLocale(lang) || DEFAULT_LOCALE : getCurrentLocale();
   const dict = dictionaries[locale] || dictionaries[DEFAULT_LOCALE] || {};
   let text = dict[key] || dictionaries[DEFAULT_LOCALE]?.[key] || key;
   if (vars) {
@@ -1477,17 +1512,20 @@ var defaultContextValue = {
   t: (key, vars) => translateSh(key, vars)
 };
 var SmartHomeI18nContext = createContext(defaultContextValue);
-function useSmartHomeI18n() {
-  const ctx = useContext(SmartHomeI18nContext);
-  const [locale, setLocale] = useState(getInitialLocale);
+function SmartHomeI18nProvider({ children }) {
+  const [locale, setLocale] = useState(getCurrentLocale);
   useEffect(() => {
+    const applyLocale = (next) => {
+      const normalized = setCurrentLocale(next);
+      setLocale(normalized);
+    };
     const handler = (e) => {
       const ce = e;
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale));
+      if (ce?.detail?.locale) applyLocale(ce.detail.locale);
     };
     const storageHandler = (e) => {
       if (e.key === "momai_locale" && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue));
+        applyLocale(e.newValue);
       }
     };
     window.addEventListener("momai:locale-changed", handler);
@@ -1497,20 +1535,21 @@ function useSmartHomeI18n() {
       window.removeEventListener("storage", storageHandler);
     };
   }, []);
-  const standaloneT = useCallback(
+  const t = useCallback(
     (key, vars) => {
       return translateSh(key, vars, locale);
     },
     [locale]
   );
-  if (ctx && ctx !== defaultContextValue) {
-    return ctx;
-  }
-  return { locale, t: standaloneT };
+  const value = useMemo(() => ({ locale, t }), [locale, t]);
+  return /* @__PURE__ */ React2.createElement(SmartHomeI18nContext.Provider, { value }, children);
+}
+function useSmartHomeI18n() {
+  return useContext(SmartHomeI18nContext);
 }
 
 // src/widgets/hooks/useStatusWidget.ts
-import { useEffect as useEffect2, useState as useState2 } from "react";
+import { useCallback as useCallback2, useEffect as useEffect2, useRef, useState as useState2 } from "react";
 import sdk2 from "momai:sdk";
 
 // src/widgets/services/deviceApi.ts
@@ -1524,7 +1563,8 @@ function getApiBaseUrl() {
     const host = window?.momaiAPI || window?.api;
     const base = host?.getApiBaseUrl?.();
     if (base) return String(base).replace(/\/+$/, "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] api_base_url_failed", err);
   }
   return DEFAULT_API_BASE;
 }
@@ -1532,7 +1572,8 @@ function getSessionToken() {
   try {
     const host = window?.momaiAPI || window?.api;
     return String(host?.getSessionToken?.() || "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] session_token_failed", err);
     return "";
   }
 }
@@ -1559,7 +1600,7 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
         ok: false,
         success: false,
         ...data,
-        error: data?.error || data?.message || `HTTP ${response.status}`
+        error: data?.error || data?.message || translateSh("errors.httpError", { status: response.status })
       };
     }
     return data;
@@ -1567,7 +1608,8 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
     const aborted = err && (err.name === "AbortError" || err.code === "ABORT_ERR" || err.code === 20);
     return {
       ok: false,
-      error: aborted ? translateSh("panel.timeout") : err?.message || translateSh("panel.networkError")
+      success: false,
+      error: aborted ? translateSh("panel.timeout") : translateSh("panel.networkError")
     };
   }).finally(() => clearTimeout(timer));
 }
@@ -1581,13 +1623,15 @@ async function callCommand(toolName, args = {}) {
       data = res?.data ?? res;
     }
   } catch (err) {
-    console.warn("[smarthome-widget] SDK command failed, falling back to fetch:", err);
+    console.warn("[smarthome-widget] sdk_command_failed", err);
   }
   if (data === null || data === void 0) {
     data = await extFetch("/extensions/momai-smarthome/command", { toolName, args });
   }
-  if (data && data.ok === false) {
-    throw new Error(typeof data.error === "string" && data.error ? data.error : "Command failed");
+  if (data && (data.ok === false || data.success === false)) {
+    throw new Error(
+      typeof data.error === "string" && data.error ? data.error : translateSh("widget.errors.commandFailed")
+    );
   }
   return data;
 }
@@ -1596,10 +1640,15 @@ async function fetchWidgetDevices() {
   const list = data?.devices ?? data?.data?.devices ?? [];
   return list.map((item) => ({
     id: String(item.entity_id ?? item.id ?? ""),
-    name: String(item.name ?? item.entity_id ?? "Device"),
+    name: String(item.name ?? item.entity_id ?? translateSh("placeholder.deviceName")),
     state: String(item.state ?? "unknown"),
     room: item.room ? String(item.room) : void 0
   })).filter((device) => device.id !== "");
+}
+async function fetchWidgetConnectionStatus() {
+  const status = await callCommand("get_status", {});
+  const haProvider = status?.providerStatus?.providers?.homeassistant;
+  return Boolean(status?.connected && haProvider?.connected !== false);
 }
 
 // src/widgets/hooks/useStatusWidget.ts
@@ -1622,49 +1671,102 @@ function isOnState(state) {
     "ligado"
   ].includes(s);
 }
+var POLL_INTERVAL_MS = 3e4;
 function useStatusWidget(isEditing) {
-  const [state, setState] = useState2({ loading: true, error: "", devices: [] });
+  const [state, setState] = useState2({
+    loading: true,
+    error: "",
+    devices: [],
+    isOnline: true,
+    stale: false
+  });
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const load = useCallback2(async (silent) => {
+    const seq = ++seqRef.current;
+    if (!silent) {
+      setState((prev) => ({ ...prev, loading: true, error: "" }));
+    }
+    try {
+      const devices = await fetchWidgetDevices();
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      setState((prev) => ({ ...prev, loading: false, error: "", devices, stale: false }));
+      try {
+        const online = await fetchWidgetConnectionStatus();
+        if (!mountedRef.current || seq !== seqRef.current) return;
+        setState((prev) => ({ ...prev, isOnline: online, stale: !online }));
+      } catch (err) {
+        if (!mountedRef.current || seq !== seqRef.current) return;
+        console.warn("[smarthome-widget] status_fetch_failed", err);
+        setState((prev) => ({ ...prev, isOnline: false, stale: true }));
+      }
+    } catch (err) {
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      console.warn("[smarthome-widget] status_load_failed", err);
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error: translateSh("widget.errors.loadFailed"),
+        stale: true
+      }));
+    }
+  }, []);
+  useEffect2(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+    };
+  }, []);
   useEffect2(() => {
     if (isEditing) {
       setState((prev) => ({ ...prev, loading: false }));
       return;
     }
-    let cancelled = false;
-    async function load() {
-      try {
-        const devices = await fetchWidgetDevices();
-        if (!cancelled) setState({ loading: false, error: "", devices });
-      } catch (err) {
-        if (!cancelled) {
-          setState({ loading: false, error: err instanceof Error ? err.message : "Load failed.", devices: [] });
-        }
-      }
-    }
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [isEditing]);
+    void load(false);
+  }, [isEditing, load]);
   useEffect2(() => {
     if (isEditing) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void load(true);
+    }, POLL_INTERVAL_MS);
+    const onFocus = () => {
+      void load(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isEditing, load]);
+  useEffect2(() => {
+    if (isEditing) return;
+    if (typeof sdk2 === "undefined" || !sdk2?.events?.subscribe) return;
     try {
-      if (typeof sdk2 !== "undefined" && sdk2?.events?.subscribe) {
-        const unsub = sdk2.events.subscribe("state_changed", (evt) => {
-          const entityId = evt?.entityId || evt?.device?.id;
-          if (!entityId) return;
-          const newState = String(evt?.deviceState ?? evt?.device?.state?.rawState ?? evt?.device?.state ?? "");
-          setState((prev) => ({
-            ...prev,
-            devices: prev.devices.map(
-              (d) => d.id === entityId ? { ...d, state: newState || d.state } : d
-            )
-          }));
-        });
-        return unsub;
-      }
-    } catch {
+      const unsubState = sdk2.events.subscribe("state_changed", (evt) => {
+        const entityId = evt?.entityId || evt?.device?.id;
+        if (!entityId) return;
+        const newState = String(evt?.deviceState ?? evt?.device?.state?.rawState ?? evt?.device?.state ?? "");
+        if (!newState) return;
+        setState((prev) => ({
+          ...prev,
+          devices: prev.devices.map((d) => d.id === entityId ? { ...d, state: newState } : d)
+        }));
+      });
+      const unsubConnection = sdk2.events.subscribe("connection_changed", (evt) => {
+        const connected = Boolean(evt?.connected ?? evt?.data?.connected);
+        setState((prev) => ({ ...prev, isOnline: connected, stale: !connected }));
+        if (connected) void load(true);
+      });
+      return () => {
+        if (typeof unsubState === "function") unsubState();
+        if (typeof unsubConnection === "function") unsubConnection();
+      };
+    } catch (err) {
+      console.warn("[smarthome-widget] event_subscribe_failed", err);
     }
-  }, [isEditing]);
+  }, [isEditing, load]);
   return state;
 }
 
@@ -1721,19 +1823,25 @@ function WidgetLoading({ message }) {
 }
 
 // src/widgets/status.tsx
-function SmarthomeStatusWidget({
+function StatusWidgetInner({
   config,
-  isEditing = false
+  isEditing = false,
+  size
 }) {
   const { t } = useSmartHomeI18n();
-  const { loading, error, devices } = useStatusWidget(isEditing);
+  const { loading, error, devices, isOnline, stale } = useStatusWidget(isEditing);
   const onlyOn = config?.onlyOn === true;
   const limit = resolveStatusLimit(config);
+  const sizeLimit = size === "compact_1x1" ? 1 : size === "compact_2x1" ? 2 : limit;
+  const visibleLimit = Math.max(1, Math.min(limit, sizeLimit));
   if (loading) return /* @__PURE__ */ React.createElement(WidgetLoading, { message: t("widget.status.loading") });
   if (error) return /* @__PURE__ */ React.createElement(WidgetState, { title: t("widget.status.title"), message: error });
   const onCount = devices.filter((device) => isOnState(device.state)).length;
-  const visible = devices.filter((device) => !onlyOn || isOnState(device.state)).slice(0, limit);
-  return /* @__PURE__ */ React.createElement("div", { className: "w-full h-full flex flex-col min-h-0 overflow-hidden p-3 gap-2 smarthome-widget-container" }, /* @__PURE__ */ React.createElement("div", { className: `flex items-center justify-between shrink-0 widget-header-row ${isEditing ? "pr-14" : ""}` }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold text-text truncate" }, t("widget.status.title")), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-text-muted shrink-0" }, onCount, " / ", devices.length)), devices.length === 0 ? /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-text-muted" }, t("widget.status.empty")) : /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5 min-h-0 overflow-hidden" }, visible.map((device) => /* @__PURE__ */ React.createElement(
+  const filteredDevices = devices.filter((device) => !onlyOn || isOnState(device.state));
+  const visible = filteredDevices.slice(0, visibleLimit);
+  const overflow = Math.max(0, filteredDevices.length - visible.length);
+  const staleLabel = !isOnline ? t("status.reconnecting") : stale ? t("status.stale") : "";
+  return /* @__PURE__ */ React.createElement("div", { className: "w-full h-full flex flex-col min-h-0 overflow-hidden p-3 gap-2 smarthome-widget-container" }, /* @__PURE__ */ React.createElement("div", { className: `flex items-center justify-between shrink-0 widget-header-row ${isEditing ? "pr-14" : ""}` }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold text-text truncate" }, t("widget.status.title")), /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-2 shrink-0" }, staleLabel && /* @__PURE__ */ React.createElement("span", { className: "text-[9px] font-semibold uppercase tracking-wide text-text-muted", role: "status" }, staleLabel), /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-text-muted" }, onCount, " / ", devices.length))), devices.length === 0 ? /* @__PURE__ */ React.createElement("span", { className: "text-[11px] text-text-muted" }, t("widget.status.empty")) : /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5 min-h-0 overflow-hidden" }, visible.map((device) => /* @__PURE__ */ React.createElement(
     "div",
     {
       key: device.id,
@@ -1741,22 +1849,31 @@ function SmarthomeStatusWidget({
     },
     /* @__PURE__ */ React.createElement("span", { className: "text-xs text-text truncate" }, device.name),
     /* @__PURE__ */ React.createElement("span", { className: isOnState(device.state) ? "text-[10px] font-bold text-accent" : "text-[10px] text-text-muted" }, stateLabel(device.state, t))
-  ))));
+  )), overflow > 0 && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-text-muted text-right" }, t("widget.overflow", { count: overflow }))));
+}
+function SmarthomeStatusWidget(props) {
+  return /* @__PURE__ */ React.createElement(SmartHomeI18nProvider, null, /* @__PURE__ */ React.createElement(StatusWidgetInner, { ...props }));
 }
 SmarthomeStatusWidget.customization = {
   isCustomized: (config) => isStatusConfigCustomized(config),
-  title: translateSh("widget.status.customizeTitle"),
+  get title() {
+    return translateSh("widget.status.customizeTitle");
+  },
   defaults: {},
   options: [
     {
       key: "onlyOn",
       kind: "toggle",
-      label: translateSh("widget.status.onlyOn")
+      get label() {
+        return translateSh("widget.status.onlyOn");
+      }
     },
     {
       key: "limit",
       kind: "select",
-      label: translateSh("widget.status.limit"),
+      get label() {
+        return translateSh("widget.status.limit");
+      },
       options: STATUS_LIMIT_CHOICES.map((value) => ({ value, label: value }))
     }
   ]

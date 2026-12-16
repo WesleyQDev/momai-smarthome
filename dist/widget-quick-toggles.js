@@ -61,8 +61,6 @@ var pt_BR_default = {
   "device.closed": "Fechado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduzindo",
   "device.paused": "Pausado",
   "device.online": "Online",
@@ -234,7 +232,14 @@ var pt_BR_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Toggles r\xE1pidos",
   "widget.toggles.loading": "Carregando toggles\u2026",
-  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos."
+  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos.",
+  "errors.httpError": "Falha na requisi\xE7\xE3o (HTTP {status})",
+  "errors.commandFailed": "Falha ao executar o comando",
+  "errors.loadFailed": "Falha ao carregar dispositivos",
+  "status.stale": "Desatualizado",
+  "widget.errors.loadFailed": "Falha ao carregar dispositivos.",
+  "widget.errors.commandFailed": "Falha ao executar o comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/en-US.json
@@ -297,8 +302,6 @@ var en_US_default = {
   "device.closed": "Closed",
   "device.locked": "Locked",
   "device.unlocked": "Unlocked",
-  "device.trancado": "Locked",
-  "device.destrancado": "Unlocked",
   "device.playing": "Playing",
   "device.paused": "Paused",
   "device.online": "Online",
@@ -470,7 +473,14 @@ var en_US_default = {
   "widget.status.limit": "Max devices",
   "widget.toggles.title": "Quick toggles",
   "widget.toggles.loading": "Loading toggles\u2026",
-  "widget.toggles.needsSetup": "Add again from the Gallery and select devices."
+  "widget.toggles.needsSetup": "Add again from the Gallery and select devices.",
+  "errors.httpError": "Request failed (HTTP {status})",
+  "errors.commandFailed": "Failed to execute command",
+  "errors.loadFailed": "Failed to load devices",
+  "status.stale": "Outdated",
+  "widget.errors.loadFailed": "Failed to load devices.",
+  "widget.errors.commandFailed": "Failed to execute command.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/es.json
@@ -533,8 +543,6 @@ var es_default = {
   "device.closed": "Cerrado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduciendo",
   "device.paused": "Pausado",
   "device.online": "En l\xEDnea",
@@ -706,7 +714,14 @@ var es_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Accesos r\xE1pidos",
   "widget.toggles.loading": "Cargando accesos\u2026",
-  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos."
+  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos.",
+  "errors.httpError": "Error en la solicitud (HTTP {status})",
+  "errors.commandFailed": "Error al ejecutar el comando",
+  "errors.loadFailed": "Error al cargar dispositivos",
+  "status.stale": "Desactualizado",
+  "widget.errors.loadFailed": "No se pudieron cargar los dispositivos.",
+  "widget.errors.commandFailed": "No se pudo ejecutar el comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/de.json
@@ -769,8 +784,6 @@ var de_default = {
   "device.closed": "Geschlossen",
   "device.locked": "Verriegelt",
   "device.unlocked": "Entriegelt",
-  "device.trancado": "Verriegelt",
-  "device.destrancado": "Entriegelt",
   "device.playing": "Wiedergabe",
   "device.paused": "Pausiert",
   "device.online": "Online",
@@ -942,7 +955,14 @@ var de_default = {
   "widget.status.limit": "Max. Ger\xE4te",
   "widget.toggles.title": "Schnellschalter",
   "widget.toggles.loading": "Schalter werden geladen\u2026",
-  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen."
+  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen.",
+  "errors.httpError": "Anfrage fehlgeschlagen (HTTP {status})",
+  "errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden",
+  "errors.loadFailed": "Ger\xE4te konnten nicht geladen werden",
+  "status.stale": "Veraltet",
+  "widget.errors.loadFailed": "Ger\xE4te konnten nicht geladen werden.",
+  "widget.errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/fr.json
@@ -1005,8 +1025,6 @@ var fr_default = {
   "device.closed": "Ferm\xE9",
   "device.locked": "Verrouill\xE9",
   "device.unlocked": "D\xE9verrouill\xE9",
-  "device.trancado": "Verrouill\xE9",
-  "device.destrancado": "D\xE9verrouill\xE9",
   "device.playing": "Lecture en cours",
   "device.paused": "En pause",
   "device.online": "En ligne",
@@ -1178,7 +1196,14 @@ var fr_default = {
   "widget.status.limit": "Appareils max",
   "widget.toggles.title": "Raccourcis",
   "widget.toggles.loading": "Chargement\u2026",
-  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils."
+  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils.",
+  "errors.httpError": "\xC9chec de la requ\xEAte (HTTP {status})",
+  "errors.commandFailed": "\xC9chec de l'ex\xE9cution de la commande",
+  "errors.loadFailed": "\xC9chec du chargement des appareils",
+  "status.stale": "Obsol\xE8te",
+  "widget.errors.loadFailed": "Impossible de charger les appareils.",
+  "widget.errors.commandFailed": "Impossible d'ex\xE9cuter la commande.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/it.json
@@ -1241,8 +1266,6 @@ var it_default = {
   "device.closed": "Chiuso",
   "device.locked": "Bloccato",
   "device.unlocked": "Sbloccato",
-  "device.trancado": "Bloccato",
-  "device.destrancado": "Sbloccato",
   "device.playing": "In riproduzione",
   "device.paused": "In pausa",
   "device.online": "Online",
@@ -1414,7 +1437,14 @@ var it_default = {
   "widget.status.limit": "Dispositivi max",
   "widget.toggles.title": "Interruttori rapidi",
   "widget.toggles.loading": "Caricamento\u2026",
-  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi."
+  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi.",
+  "errors.httpError": "Richiesta non riuscita (HTTP {status})",
+  "errors.commandFailed": "Impossibile eseguire il comando",
+  "errors.loadFailed": "Impossibile caricare i dispositivi",
+  "status.stale": "Non aggiornato",
+  "widget.errors.loadFailed": "Impossibile caricare i dispositivi.",
+  "widget.errors.commandFailed": "Impossibile eseguire il comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/index.tsx
@@ -1437,32 +1467,37 @@ function resolveBaseLocale(navLang) {
   if (base === "it") return "it";
   return DEFAULT_LOCALE;
 }
-function getInitialLocale() {
+function normalizeLocale(candidate) {
+  if (!candidate) return "";
+  if (dictionaries[candidate]) return candidate;
+  return resolveBaseLocale(candidate);
+}
+var activeLocale = null;
+function setCurrentLocale(locale) {
+  const normalized = normalizeLocale(locale) || DEFAULT_LOCALE;
+  activeLocale = normalized;
+  return normalized;
+}
+function getCurrentLocale() {
   try {
     if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("momai_locale");
-      if (saved && dictionaries[saved]) return saved;
-      if (saved) return resolveBaseLocale(saved);
-      const navLang = navigator?.language || "";
-      if (navLang) return resolveBaseLocale(navLang);
+      const hostLocale = window?.__MOMAI_LOCALE__;
+      if (hostLocale) return normalizeLocale(String(hostLocale)) || DEFAULT_LOCALE;
     }
-  } catch {
+    if (activeLocale) return activeLocale;
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("momai_locale");
+      if (saved) return normalizeLocale(saved) || DEFAULT_LOCALE;
+      const navLang = navigator?.language || "";
+      if (navLang) return normalizeLocale(navLang) || DEFAULT_LOCALE;
+    }
+  } catch (err) {
+    console.warn("[smarthome-i18n] locale_read_failed", err);
   }
-  return DEFAULT_LOCALE;
+  return activeLocale || DEFAULT_LOCALE;
 }
 function translateSh(key, vars, lang) {
-  let locale = lang || DEFAULT_LOCALE;
-  if (!lang) {
-    try {
-      if (typeof window !== "undefined") {
-        const saved = window?.__MOMAI_LOCALE__ || localStorage.getItem("momai_locale");
-        if (saved && dictionaries[saved]) locale = saved;
-        else if (saved) locale = resolveBaseLocale(saved);
-        else if (navigator?.language) locale = resolveBaseLocale(navigator.language);
-      }
-    } catch {
-    }
-  }
+  const locale = lang ? normalizeLocale(lang) || DEFAULT_LOCALE : getCurrentLocale();
   const dict = dictionaries[locale] || dictionaries[DEFAULT_LOCALE] || {};
   let text = dict[key] || dictionaries[DEFAULT_LOCALE]?.[key] || key;
   if (vars) {
@@ -1477,17 +1512,20 @@ var defaultContextValue = {
   t: (key, vars) => translateSh(key, vars)
 };
 var SmartHomeI18nContext = createContext(defaultContextValue);
-function useSmartHomeI18n() {
-  const ctx = useContext(SmartHomeI18nContext);
-  const [locale, setLocale] = useState(getInitialLocale);
+function SmartHomeI18nProvider({ children }) {
+  const [locale, setLocale] = useState(getCurrentLocale);
   useEffect(() => {
+    const applyLocale = (next) => {
+      const normalized = setCurrentLocale(next);
+      setLocale(normalized);
+    };
     const handler = (e) => {
       const ce = e;
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale));
+      if (ce?.detail?.locale) applyLocale(ce.detail.locale);
     };
     const storageHandler = (e) => {
       if (e.key === "momai_locale" && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue));
+        applyLocale(e.newValue);
       }
     };
     window.addEventListener("momai:locale-changed", handler);
@@ -1497,20 +1535,21 @@ function useSmartHomeI18n() {
       window.removeEventListener("storage", storageHandler);
     };
   }, []);
-  const standaloneT = useCallback(
+  const t = useCallback(
     (key, vars) => {
       return translateSh(key, vars, locale);
     },
     [locale]
   );
-  if (ctx && ctx !== defaultContextValue) {
-    return ctx;
-  }
-  return { locale, t: standaloneT };
+  const value = useMemo(() => ({ locale, t }), [locale, t]);
+  return /* @__PURE__ */ React2.createElement(SmartHomeI18nContext.Provider, { value }, children);
+}
+function useSmartHomeI18n() {
+  return useContext(SmartHomeI18nContext);
 }
 
 // src/widgets/hooks/useStatusWidget.ts
-import { useEffect as useEffect2, useState as useState2 } from "react";
+import { useCallback as useCallback2, useEffect as useEffect2, useRef, useState as useState2 } from "react";
 import sdk2 from "momai:sdk";
 
 // src/widgets/services/deviceApi.ts
@@ -1524,7 +1563,8 @@ function getApiBaseUrl() {
     const host = window?.momaiAPI || window?.api;
     const base = host?.getApiBaseUrl?.();
     if (base) return String(base).replace(/\/+$/, "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] api_base_url_failed", err);
   }
   return DEFAULT_API_BASE;
 }
@@ -1532,7 +1572,8 @@ function getSessionToken() {
   try {
     const host = window?.momaiAPI || window?.api;
     return String(host?.getSessionToken?.() || "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] session_token_failed", err);
     return "";
   }
 }
@@ -1559,7 +1600,7 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
         ok: false,
         success: false,
         ...data,
-        error: data?.error || data?.message || `HTTP ${response.status}`
+        error: data?.error || data?.message || translateSh("errors.httpError", { status: response.status })
       };
     }
     return data;
@@ -1567,7 +1608,8 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
     const aborted = err && (err.name === "AbortError" || err.code === "ABORT_ERR" || err.code === 20);
     return {
       ok: false,
-      error: aborted ? translateSh("panel.timeout") : err?.message || translateSh("panel.networkError")
+      success: false,
+      error: aborted ? translateSh("panel.timeout") : translateSh("panel.networkError")
     };
   }).finally(() => clearTimeout(timer));
 }
@@ -1581,13 +1623,15 @@ async function callCommand(toolName, args = {}) {
       data = res?.data ?? res;
     }
   } catch (err) {
-    console.warn("[smarthome-widget] SDK command failed, falling back to fetch:", err);
+    console.warn("[smarthome-widget] sdk_command_failed", err);
   }
   if (data === null || data === void 0) {
     data = await extFetch("/extensions/momai-smarthome/command", { toolName, args });
   }
-  if (data && data.ok === false) {
-    throw new Error(typeof data.error === "string" && data.error ? data.error : "Command failed");
+  if (data && (data.ok === false || data.success === false)) {
+    throw new Error(
+      typeof data.error === "string" && data.error ? data.error : translateSh("widget.errors.commandFailed")
+    );
   }
   return data;
 }
@@ -1596,10 +1640,15 @@ async function fetchWidgetDevices() {
   const list = data?.devices ?? data?.data?.devices ?? [];
   return list.map((item) => ({
     id: String(item.entity_id ?? item.id ?? ""),
-    name: String(item.name ?? item.entity_id ?? "Device"),
+    name: String(item.name ?? item.entity_id ?? translateSh("placeholder.deviceName")),
     state: String(item.state ?? "unknown"),
     room: item.room ? String(item.room) : void 0
   })).filter((device) => device.id !== "");
+}
+async function fetchWidgetConnectionStatus() {
+  const status = await callCommand("get_status", {});
+  const haProvider = status?.providerStatus?.providers?.homeassistant;
+  return Boolean(status?.connected && haProvider?.connected !== false);
 }
 async function setWidgetDeviceState(deviceId, turnOn) {
   await callCommand("control_device", { device_name: deviceId, action: turnOn ? "on" : "off" });
@@ -1627,58 +1676,162 @@ function isOnState(state) {
 }
 
 // src/widgets/hooks/useQuickTogglesWidget.ts
-import { useCallback as useCallback2, useEffect as useEffect3, useRef, useState as useState3 } from "react";
+import { useCallback as useCallback3, useEffect as useEffect3, useRef as useRef2, useState as useState3 } from "react";
 import sdk3 from "momai:sdk";
+var POLL_INTERVAL_MS = 3e4;
+var MAX_ROWS = 6;
 function useQuickTogglesWidget(isEditing, entityIds) {
   const [loading, setLoading] = useState3(true);
   const [error, setError] = useState3("");
   const [rows, setRows] = useState3([]);
+  const [isOnline, setIsOnline] = useState3(true);
+  const [stale, setStale] = useState3(false);
   const key = entityIds.join("|");
-  const latestIntendedRef = useRef(/* @__PURE__ */ new Map());
-  const desiredMapRef = useRef(/* @__PURE__ */ new Map());
-  const lastSentMapRef = useRef(/* @__PURE__ */ new Map());
-  const inFlightMapRef = useRef(/* @__PURE__ */ new Map());
-  const refresh = useCallback2(async () => {
-    setLoading(true);
-    setError("");
+  const seqRef = useRef2(0);
+  const mountedRef = useRef2(true);
+  const isOnlineRef = useRef2(true);
+  const latestIntendedRef = useRef2(/* @__PURE__ */ new Map());
+  const desiredMapRef = useRef2(/* @__PURE__ */ new Map());
+  const lastSentMapRef = useRef2(/* @__PURE__ */ new Map());
+  const inFlightMapRef = useRef2(/* @__PURE__ */ new Map());
+  const rowsRef = useRef2([]);
+  isOnlineRef.current = isOnline;
+  rowsRef.current = rows;
+  const refreshInternal = useCallback3(async (silent) => {
+    const ids = key ? key.split("|") : [];
+    if (ids.length === 0) {
+      seqRef.current += 1;
+      setRows([]);
+      setLoading(false);
+      setError("");
+      return;
+    }
+    const seq = ++seqRef.current;
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const devices = await fetchWidgetDevices();
-      const selected = devices.filter((device) => key === "" || entityIds.includes(device.id)).slice(0, 6).map((device) => ({ ...device, pending: false }));
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      const selected = devices.filter((device) => ids.includes(device.id)).slice(0, MAX_ROWS).map((device) => {
+        const prev = rowsRef.current.find((row) => row.id === device.id);
+        if (prev && (inFlightMapRef.current.has(device.id) || desiredMapRef.current.has(device.id) || latestIntendedRef.current.has(device.id))) {
+          return { ...device, state: prev.state, pending: prev.pending };
+        }
+        return { ...device, pending: false };
+      });
       setRows(selected);
+      rowsRef.current = selected;
+      setStale(false);
+      setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Load failed.");
+      if (!mountedRef.current || seq !== seqRef.current) return;
+      console.warn("[smarthome-widget] toggles_load_failed", err);
+      setStale(true);
+      setError(translateSh("widget.errors.loadFailed"));
     } finally {
-      setLoading(false);
+      if (mountedRef.current && seq === seqRef.current && !silent) {
+        setLoading(false);
+      }
     }
   }, [key]);
+  const refresh = useCallback3(() => refreshInternal(false), [refreshInternal]);
+  useEffect3(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+    };
+  }, []);
   useEffect3(() => {
     if (isEditing) {
       setLoading(false);
       return;
     }
-    void refresh();
-  }, [isEditing, refresh]);
+    if (!key) {
+      seqRef.current += 1;
+      setRows([]);
+      setLoading(false);
+      setError("");
+      return;
+    }
+    void refreshInternal(false);
+  }, [isEditing, key, refreshInternal]);
+  useEffect3(() => {
+    if (isEditing || !key) return;
+    const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshInternal(true);
+    }, POLL_INTERVAL_MS);
+    const onFocus = () => {
+      void refreshInternal(true);
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [isEditing, key, refreshInternal]);
   useEffect3(() => {
     if (isEditing) return;
-    try {
-      if (typeof sdk3 !== "undefined" && sdk3?.events?.subscribe) {
-        const unsub = sdk3.events.subscribe("state_changed", (evt) => {
-          const entityId = evt?.entityId || evt?.device?.id;
+    let cancelled = false;
+    fetchWidgetConnectionStatus().then((online) => {
+      if (cancelled) return;
+      setIsOnline(online);
+      setStale(!online);
+    }).catch((err) => {
+      if (cancelled) return;
+      console.warn("[smarthome-widget] toggles_status_failed", err);
+      setIsOnline(false);
+      setStale(true);
+    });
+    if (typeof sdk3 !== "undefined" && sdk3?.events?.subscribe) {
+      try {
+        const unsubState = sdk3.events.subscribe("state_changed", (evt) => {
+          const entityId = String(evt?.entityId || evt?.device?.id || "");
           if (!entityId) return;
-          const newState = String(evt?.deviceState ?? evt?.device?.state?.rawState ?? evt?.device?.state ?? "");
+          const newState = String(evt?.deviceState ?? evt?.device?.state?.rawState ?? evt?.device?.state ?? "").trim();
+          if (!newState) return;
           setRows(
-            (prev) => prev.map(
-              (row) => row.id === entityId ? { ...row, state: newState || (isOnState(newState) ? "on" : "off"), pending: false } : row
-            )
+            (prev) => prev.map((row) => {
+              if (row.id !== entityId) return row;
+              const intended = latestIntendedRef.current.get(row.id);
+              const pending = inFlightMapRef.current.has(row.id) || desiredMapRef.current.has(row.id) || row.pending;
+              if (pending) {
+                if (intended !== void 0 && isOnState(newState) !== intended) return row;
+                return { ...row, state: newState };
+              }
+              return { ...row, state: newState, pending: false };
+            })
           );
         });
-        return unsub;
+        const unsubConnection = sdk3.events.subscribe("connection_changed", (evt) => {
+          const connected = Boolean(evt?.connected ?? evt?.data?.connected);
+          setIsOnline(connected);
+          setStale(!connected);
+          if (connected) void refreshInternal(true);
+        });
+        return () => {
+          cancelled = true;
+          if (typeof unsubState === "function") unsubState();
+          if (typeof unsubConnection === "function") unsubConnection();
+        };
+      } catch (err) {
+        console.warn("[smarthome-widget] toggles_subscribe_failed", err);
       }
-    } catch {
     }
-  }, [isEditing]);
-  const toggle = useCallback2(
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditing, refreshInternal]);
+  const toggle = useCallback3(
     async (device) => {
+      if (!isOnlineRef.current) {
+        setError(translateSh("errors.serverUnavailable"));
+        return;
+      }
+      setError("");
       const currentOn = latestIntendedRef.current.has(device.id) ? latestIntendedRef.current.get(device.id) : isOnState(device.state);
       const targetOn = !currentOn;
       latestIntendedRef.current.set(device.id, targetOn);
@@ -1693,6 +1846,7 @@ function useQuickTogglesWidget(isEditing, entityIds) {
         return existing;
       }
       const runner = (async () => {
+        let hadError = false;
         try {
           while (desiredMapRef.current.has(device.id)) {
             const desiredOn = desiredMapRef.current.get(device.id);
@@ -1703,7 +1857,9 @@ function useQuickTogglesWidget(isEditing, entityIds) {
             try {
               await setWidgetDeviceState(device.id, desiredOn);
               lastSentMapRef.current.set(device.id, desiredOn);
-            } catch {
+            } catch (err) {
+              hadError = true;
+              console.warn("[smarthome-widget] toggle_command_failed", err);
               if (!desiredMapRef.current.has(device.id)) {
                 const rollbackOn = lastSentMapRef.current.has(device.id) ? lastSentMapRef.current.get(device.id) : !desiredOn;
                 latestIntendedRef.current.set(device.id, rollbackOn);
@@ -1722,6 +1878,9 @@ function useQuickTogglesWidget(isEditing, entityIds) {
           setRows(
             (prev) => prev.map((row) => row.id === device.id ? { ...row, pending: false } : row)
           );
+          if (hadError) {
+            setError(translateSh("widget.errors.commandFailed"));
+          }
         }
       })();
       inFlightMapRef.current.set(device.id, runner);
@@ -1729,7 +1888,7 @@ function useQuickTogglesWidget(isEditing, entityIds) {
     },
     []
   );
-  return { loading, error, rows, refresh, toggle };
+  return { loading, error, rows, isOnline, stale, refresh, toggle };
 }
 
 // src/widgets/components/WidgetState.tsx
@@ -1745,6 +1904,7 @@ function ToggleSwitch({ on }) {
   return /* @__PURE__ */ React.createElement(
     "span",
     {
+      "aria-hidden": "true",
       className: `w-9 h-5 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${on ? "bg-accent" : "bg-input border border-border/60"}`
     },
     /* @__PURE__ */ React.createElement(
@@ -1755,33 +1915,43 @@ function ToggleSwitch({ on }) {
     )
   );
 }
-function SmarthomeQuickTogglesWidget({
+function QuickTogglesWidgetInner({
   config,
-  isEditing = false
+  isEditing = false,
+  size
 }) {
   const { t } = useSmartHomeI18n();
   const entityIds = config?.entityIds ?? [];
-  const { loading, error, rows, toggle } = useQuickTogglesWidget(isEditing, entityIds);
+  const { loading, error, rows, isOnline, stale, toggle } = useQuickTogglesWidget(isEditing, entityIds);
   if (entityIds.length === 0) {
     return /* @__PURE__ */ React.createElement(WidgetState, { title: t("widget.toggles.title"), message: t("widget.toggles.needsSetup") });
   }
   if (loading) return /* @__PURE__ */ React.createElement(WidgetLoading, { message: t("widget.toggles.loading") });
-  if (error) return /* @__PURE__ */ React.createElement(WidgetState, { title: t("widget.toggles.title"), message: error });
-  return /* @__PURE__ */ React.createElement("div", { className: "w-full h-full flex flex-col min-h-0 overflow-hidden p-3 gap-1.5 smarthome-widget-container" }, /* @__PURE__ */ React.createElement("div", { className: `flex items-center justify-between shrink-0 widget-header-row ${isEditing ? "pr-14" : ""}` }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold text-text truncate" }, t("widget.toggles.title"))), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5 min-h-0 overflow-hidden" }, rows.map((device) => {
+  if (error && rows.length === 0) return /* @__PURE__ */ React.createElement(WidgetState, { title: t("widget.toggles.title"), message: error });
+  const maxRows = size === "compact_1x1" ? 1 : size === "compact_2x1" ? 2 : 6;
+  const visibleRows = rows.slice(0, maxRows);
+  const overflow = Math.max(0, rows.length - visibleRows.length);
+  const staleLabel = !isOnline ? t("status.reconnecting") : stale ? t("status.stale") : "";
+  return /* @__PURE__ */ React.createElement("div", { className: "w-full h-full flex flex-col min-h-0 overflow-hidden p-3 gap-1.5 smarthome-widget-container" }, /* @__PURE__ */ React.createElement("div", { className: `flex items-center justify-between shrink-0 widget-header-row ${isEditing ? "pr-14" : ""}` }, /* @__PURE__ */ React.createElement("span", { className: "text-xs font-bold text-text truncate" }, t("widget.toggles.title")), staleLabel && /* @__PURE__ */ React.createElement("span", { className: "text-[9px] font-semibold uppercase tracking-wide text-text-muted shrink-0", role: "status" }, staleLabel)), /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-1.5 min-h-0 overflow-hidden" }, visibleRows.map((device) => {
     const on = isOnState(device.state);
     return /* @__PURE__ */ React.createElement(
       "button",
       {
         key: device.id,
         type: "button",
-        disabled: device.pending || isEditing,
+        disabled: device.pending || isEditing || !isOnline || stale,
+        "aria-pressed": on,
+        "aria-busy": device.pending,
         onClick: () => void toggle(device),
         className: "flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-card border border-border/40 hover:border-accent/40 text-left disabled:opacity-60 transition-colors smarthome-device-item"
       },
       /* @__PURE__ */ React.createElement("span", { className: "text-xs text-text truncate" }, device.name),
       /* @__PURE__ */ React.createElement(ToggleSwitch, { on })
     );
-  })));
+  }), overflow > 0 && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-text-muted text-right" }, t("widget.overflow", { count: overflow })), error && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-red-500", role: "alert" }, error)));
+}
+function SmarthomeQuickTogglesWidget(props) {
+  return /* @__PURE__ */ React.createElement(SmartHomeI18nProvider, null, /* @__PURE__ */ React.createElement(QuickTogglesWidgetInner, { ...props }));
 }
 export {
   SmarthomeQuickTogglesWidget as default

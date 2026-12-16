@@ -1,5 +1,5 @@
 // src/page.tsx
-import React6, { useState as useState4, useEffect as useEffect3, useRef as useRef3 } from "react";
+import React7, { useState as useState5, useEffect as useEffect4, useRef as useRef4 } from "react";
 import { useExtensionVisibility } from "momai:sdk";
 
 // icon.png
@@ -17,6 +17,7 @@ function ContextMenu({
   minWidth = 140
 }) {
   const menuRef = useRef(null);
+  const itemRefs = useRef([]);
   const [pos, setPos] = useState({ top: y, left: x });
   useLayoutEffect(() => {
     if (!menuRef.current) return;
@@ -33,6 +34,10 @@ function ContextMenu({
     setPos({ top: adjustedY, left: adjustedX });
   }, [x, y, items.length]);
   useEffect(() => {
+    const firstEnabled = itemRefs.current.find((el) => el && !el.disabled);
+    firstEnabled?.focus();
+  }, []);
+  useEffect(() => {
     let active = true;
     const handleClickOutside = (event) => {
       if (!active) return;
@@ -42,6 +47,7 @@ function ContextMenu({
     };
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
       }
     };
@@ -60,6 +66,28 @@ function ContextMenu({
     };
   }, [onClose]);
   if (!items || items.length === 0) return null;
+  const focusByOffset = (offset) => {
+    const enabled = itemRefs.current.filter((el) => Boolean(el && !el.disabled));
+    if (enabled.length === 0) return;
+    const currentIndex = enabled.findIndex((el) => el === document.activeElement);
+    const nextIndex = currentIndex < 0 ? offset > 0 ? 0 : enabled.length - 1 : (currentIndex + offset + enabled.length) % enabled.length;
+    enabled[nextIndex]?.focus();
+  };
+  const handleMenuKeyDown = (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusByOffset(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusByOffset(-1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusByOffset(1);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusByOffset(-1);
+    }
+  };
   const content = /* @__PURE__ */ React.createElement(
     "div",
     {
@@ -77,7 +105,8 @@ function ContextMenu({
       onContextMenu: (e) => {
         e.preventDefault();
         e.stopPropagation();
-      }
+      },
+      onKeyDown: handleMenuKeyDown
     },
     /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-0.5" }, items.map((item, idx) => {
       if (item.disabled) {
@@ -85,6 +114,8 @@ function ContextMenu({
           "div",
           {
             key: item.id || idx,
+            role: "menuitem",
+            "aria-disabled": "true",
             className: "flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-text-muted/40 cursor-not-allowed rounded-md select-none"
           },
           /* @__PURE__ */ React.createElement("span", { className: "truncate" }, item.label),
@@ -95,13 +126,16 @@ function ContextMenu({
         "button",
         {
           key: item.id || idx,
+          ref: (el) => {
+            itemRefs.current[idx] = el;
+          },
           type: "button",
           role: "menuitem",
           onClick: () => {
             item.onClick();
             onClose();
           },
-          className: "flex items-center justify-between gap-3 px-3 py-1.5 text-xs text-text hover:bg-input/80 hover:text-accent rounded-md transition-colors cursor-pointer text-left w-full group focus:outline-none focus:bg-input/80 focus:text-accent"
+          className: `flex items-center justify-between gap-3 px-3 py-1.5 text-xs rounded-md transition-colors cursor-pointer text-left w-full group focus:outline-none focus:bg-input/80 ${item.danger ? "text-red-500 hover:bg-red-500/10 hover:text-red-400 focus:text-red-400" : "text-text hover:bg-input/80 hover:text-accent focus:text-accent"}`
         },
         /* @__PURE__ */ React.createElement("span", { className: "truncate" }, item.label),
         item.shortcut && /* @__PURE__ */ React.createElement("span", { className: "text-[10px] text-text-muted/60 group-hover:text-accent/80 font-mono tracking-wider shrink-0 ml-2" }, item.shortcut)
@@ -115,7 +149,7 @@ function ContextMenu({
 }
 
 // src/components/DeviceControlContent.tsx
-import React4, { useState as useState3, useRef as useRef2 } from "react";
+import React4, { useState as useState4, useRef as useRef3 } from "react";
 
 // src/i18n/index.tsx
 import React2, { createContext, useCallback, useContext, useEffect as useEffect2, useMemo, useState as useState2 } from "react";
@@ -180,8 +214,6 @@ var pt_BR_default = {
   "device.closed": "Fechado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduzindo",
   "device.paused": "Pausado",
   "device.online": "Online",
@@ -353,7 +385,14 @@ var pt_BR_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Toggles r\xE1pidos",
   "widget.toggles.loading": "Carregando toggles\u2026",
-  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos."
+  "widget.toggles.needsSetup": "Adicione novamente pela Galeria e escolha os dispositivos.",
+  "errors.httpError": "Falha na requisi\xE7\xE3o (HTTP {status})",
+  "errors.commandFailed": "Falha ao executar o comando",
+  "errors.loadFailed": "Falha ao carregar dispositivos",
+  "status.stale": "Desatualizado",
+  "widget.errors.loadFailed": "Falha ao carregar dispositivos.",
+  "widget.errors.commandFailed": "Falha ao executar o comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/en-US.json
@@ -416,8 +455,6 @@ var en_US_default = {
   "device.closed": "Closed",
   "device.locked": "Locked",
   "device.unlocked": "Unlocked",
-  "device.trancado": "Locked",
-  "device.destrancado": "Unlocked",
   "device.playing": "Playing",
   "device.paused": "Paused",
   "device.online": "Online",
@@ -589,7 +626,14 @@ var en_US_default = {
   "widget.status.limit": "Max devices",
   "widget.toggles.title": "Quick toggles",
   "widget.toggles.loading": "Loading toggles\u2026",
-  "widget.toggles.needsSetup": "Add again from the Gallery and select devices."
+  "widget.toggles.needsSetup": "Add again from the Gallery and select devices.",
+  "errors.httpError": "Request failed (HTTP {status})",
+  "errors.commandFailed": "Failed to execute command",
+  "errors.loadFailed": "Failed to load devices",
+  "status.stale": "Outdated",
+  "widget.errors.loadFailed": "Failed to load devices.",
+  "widget.errors.commandFailed": "Failed to execute command.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/es.json
@@ -652,8 +696,6 @@ var es_default = {
   "device.closed": "Cerrado",
   "device.locked": "Bloqueado",
   "device.unlocked": "Desbloqueado",
-  "device.trancado": "Trancado",
-  "device.destrancado": "Destrancado",
   "device.playing": "Reproduciendo",
   "device.paused": "Pausado",
   "device.online": "En l\xEDnea",
@@ -825,7 +867,14 @@ var es_default = {
   "widget.status.limit": "M\xE1ximo de dispositivos",
   "widget.toggles.title": "Accesos r\xE1pidos",
   "widget.toggles.loading": "Cargando accesos\u2026",
-  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos."
+  "widget.toggles.needsSetup": "A\xF1ade de nuevo desde la Galer\xEDa y elige dispositivos.",
+  "errors.httpError": "Error en la solicitud (HTTP {status})",
+  "errors.commandFailed": "Error al ejecutar el comando",
+  "errors.loadFailed": "Error al cargar dispositivos",
+  "status.stale": "Desactualizado",
+  "widget.errors.loadFailed": "No se pudieron cargar los dispositivos.",
+  "widget.errors.commandFailed": "No se pudo ejecutar el comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/de.json
@@ -888,8 +937,6 @@ var de_default = {
   "device.closed": "Geschlossen",
   "device.locked": "Verriegelt",
   "device.unlocked": "Entriegelt",
-  "device.trancado": "Verriegelt",
-  "device.destrancado": "Entriegelt",
   "device.playing": "Wiedergabe",
   "device.paused": "Pausiert",
   "device.online": "Online",
@@ -1061,7 +1108,14 @@ var de_default = {
   "widget.status.limit": "Max. Ger\xE4te",
   "widget.toggles.title": "Schnellschalter",
   "widget.toggles.loading": "Schalter werden geladen\u2026",
-  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen."
+  "widget.toggles.needsSetup": "Erneut \xFCber die Galerie hinzuf\xFCgen und Ger\xE4te w\xE4hlen.",
+  "errors.httpError": "Anfrage fehlgeschlagen (HTTP {status})",
+  "errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden",
+  "errors.loadFailed": "Ger\xE4te konnten nicht geladen werden",
+  "status.stale": "Veraltet",
+  "widget.errors.loadFailed": "Ger\xE4te konnten nicht geladen werden.",
+  "widget.errors.commandFailed": "Befehl konnte nicht ausgef\xFChrt werden.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/fr.json
@@ -1124,8 +1178,6 @@ var fr_default = {
   "device.closed": "Ferm\xE9",
   "device.locked": "Verrouill\xE9",
   "device.unlocked": "D\xE9verrouill\xE9",
-  "device.trancado": "Verrouill\xE9",
-  "device.destrancado": "D\xE9verrouill\xE9",
   "device.playing": "Lecture en cours",
   "device.paused": "En pause",
   "device.online": "En ligne",
@@ -1297,7 +1349,14 @@ var fr_default = {
   "widget.status.limit": "Appareils max",
   "widget.toggles.title": "Raccourcis",
   "widget.toggles.loading": "Chargement\u2026",
-  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils."
+  "widget.toggles.needsSetup": "Ajoutez \xE0 nouveau depuis la Galerie et choisissez des appareils.",
+  "errors.httpError": "\xC9chec de la requ\xEAte (HTTP {status})",
+  "errors.commandFailed": "\xC9chec de l'ex\xE9cution de la commande",
+  "errors.loadFailed": "\xC9chec du chargement des appareils",
+  "status.stale": "Obsol\xE8te",
+  "widget.errors.loadFailed": "Impossible de charger les appareils.",
+  "widget.errors.commandFailed": "Impossible d'ex\xE9cuter la commande.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/locales/it.json
@@ -1360,8 +1419,6 @@ var it_default = {
   "device.closed": "Chiuso",
   "device.locked": "Bloccato",
   "device.unlocked": "Sbloccato",
-  "device.trancado": "Bloccato",
-  "device.destrancado": "Sbloccato",
   "device.playing": "In riproduzione",
   "device.paused": "In pausa",
   "device.online": "Online",
@@ -1533,7 +1590,14 @@ var it_default = {
   "widget.status.limit": "Dispositivi max",
   "widget.toggles.title": "Interruttori rapidi",
   "widget.toggles.loading": "Caricamento\u2026",
-  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi."
+  "widget.toggles.needsSetup": "Aggiungi di nuovo dalla Galleria e scegli i dispositivi.",
+  "errors.httpError": "Richiesta non riuscita (HTTP {status})",
+  "errors.commandFailed": "Impossibile eseguire il comando",
+  "errors.loadFailed": "Impossibile caricare i dispositivi",
+  "status.stale": "Non aggiornato",
+  "widget.errors.loadFailed": "Impossibile caricare i dispositivi.",
+  "widget.errors.commandFailed": "Impossibile eseguire il comando.",
+  "widget.overflow": "+{count}"
 };
 
 // src/i18n/index.tsx
@@ -1556,32 +1620,37 @@ function resolveBaseLocale(navLang) {
   if (base === "it") return "it";
   return DEFAULT_LOCALE;
 }
-function getInitialLocale() {
+function normalizeLocale(candidate) {
+  if (!candidate) return "";
+  if (dictionaries[candidate]) return candidate;
+  return resolveBaseLocale(candidate);
+}
+var activeLocale = null;
+function setCurrentLocale(locale) {
+  const normalized = normalizeLocale(locale) || DEFAULT_LOCALE;
+  activeLocale = normalized;
+  return normalized;
+}
+function getCurrentLocale() {
   try {
     if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("momai_locale");
-      if (saved && dictionaries[saved]) return saved;
-      if (saved) return resolveBaseLocale(saved);
-      const navLang = navigator?.language || "";
-      if (navLang) return resolveBaseLocale(navLang);
+      const hostLocale = window?.__MOMAI_LOCALE__;
+      if (hostLocale) return normalizeLocale(String(hostLocale)) || DEFAULT_LOCALE;
     }
-  } catch {
+    if (activeLocale) return activeLocale;
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("momai_locale");
+      if (saved) return normalizeLocale(saved) || DEFAULT_LOCALE;
+      const navLang = navigator?.language || "";
+      if (navLang) return normalizeLocale(navLang) || DEFAULT_LOCALE;
+    }
+  } catch (err) {
+    console.warn("[smarthome-i18n] locale_read_failed", err);
   }
-  return DEFAULT_LOCALE;
+  return activeLocale || DEFAULT_LOCALE;
 }
 function translateSh(key, vars, lang) {
-  let locale = lang || DEFAULT_LOCALE;
-  if (!lang) {
-    try {
-      if (typeof window !== "undefined") {
-        const saved = window?.__MOMAI_LOCALE__ || localStorage.getItem("momai_locale");
-        if (saved && dictionaries[saved]) locale = saved;
-        else if (saved) locale = resolveBaseLocale(saved);
-        else if (navigator?.language) locale = resolveBaseLocale(navigator.language);
-      }
-    } catch {
-    }
-  }
+  const locale = lang ? normalizeLocale(lang) || DEFAULT_LOCALE : getCurrentLocale();
   const dict = dictionaries[locale] || dictionaries[DEFAULT_LOCALE] || {};
   let text = dict[key] || dictionaries[DEFAULT_LOCALE]?.[key] || key;
   if (vars) {
@@ -1597,15 +1666,19 @@ var defaultContextValue = {
 };
 var SmartHomeI18nContext = createContext(defaultContextValue);
 function SmartHomeI18nProvider({ children }) {
-  const [locale, setLocale] = useState2(getInitialLocale);
+  const [locale, setLocale] = useState2(getCurrentLocale);
   useEffect2(() => {
+    const applyLocale = (next) => {
+      const normalized = setCurrentLocale(next);
+      setLocale(normalized);
+    };
     const handler = (e) => {
       const ce = e;
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale));
+      if (ce?.detail?.locale) applyLocale(ce.detail.locale);
     };
     const storageHandler = (e) => {
       if (e.key === "momai_locale" && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue));
+        applyLocale(e.newValue);
       }
     };
     window.addEventListener("momai:locale-changed", handler);
@@ -1625,46 +1698,19 @@ function SmartHomeI18nProvider({ children }) {
   return /* @__PURE__ */ React2.createElement(SmartHomeI18nContext.Provider, { value }, children);
 }
 function useSmartHomeI18n() {
-  const ctx = useContext(SmartHomeI18nContext);
-  const [locale, setLocale] = useState2(getInitialLocale);
-  useEffect2(() => {
-    const handler = (e) => {
-      const ce = e;
-      if (ce?.detail?.locale) setLocale(resolveBaseLocale(ce.detail.locale));
-    };
-    const storageHandler = (e) => {
-      if (e.key === "momai_locale" && e.newValue) {
-        setLocale(resolveBaseLocale(e.newValue));
-      }
-    };
-    window.addEventListener("momai:locale-changed", handler);
-    window.addEventListener("storage", storageHandler);
-    return () => {
-      window.removeEventListener("momai:locale-changed", handler);
-      window.removeEventListener("storage", storageHandler);
-    };
-  }, []);
-  const standaloneT = useCallback(
-    (key, vars) => {
-      return translateSh(key, vars, locale);
-    },
-    [locale]
-  );
-  if (ctx && ctx !== defaultContextValue) {
-    return ctx;
-  }
-  return { locale, t: standaloneT };
+  return useContext(SmartHomeI18nContext);
 }
 
 // src/shared/hostApi.ts
 var DEFAULT_API_BASE = "http://127.0.0.1:8050";
 var EXT_FETCH_TIMEOUT_MS = 15e3;
-function getApiBaseUrl2() {
+function getApiBaseUrl() {
   try {
     const host = window?.momaiAPI || window?.api;
     const base = host?.getApiBaseUrl?.();
     if (base) return String(base).replace(/\/+$/, "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] api_base_url_failed", err);
   }
   return DEFAULT_API_BASE;
 }
@@ -1672,14 +1718,15 @@ function getSessionToken() {
   try {
     const host = window?.momaiAPI || window?.api;
     return String(host?.getSessionToken?.() || "");
-  } catch {
+  } catch (err) {
+    console.warn("[smarthome-host] session_token_failed", err);
     return "";
   }
 }
 function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(`${getApiBaseUrl2()}${path}`, {
+  return fetch(`${getApiBaseUrl()}${path}`, {
     method: body ? "POST" : "GET",
     headers: {
       "Content-Type": "application/json",
@@ -1699,7 +1746,7 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
         ok: false,
         success: false,
         ...data,
-        error: data?.error || data?.message || `HTTP ${response.status}`
+        error: data?.error || data?.message || translateSh("errors.httpError", { status: response.status })
       };
     }
     return data;
@@ -1707,7 +1754,8 @@ function extFetch(path, body, timeoutMs = EXT_FETCH_TIMEOUT_MS) {
     const aborted = err && (err.name === "AbortError" || err.code === "ABORT_ERR" || err.code === 20);
     return {
       ok: false,
-      error: aborted ? translateSh("panel.timeout") : err?.message || translateSh("panel.networkError")
+      success: false,
+      error: aborted ? translateSh("panel.timeout") : translateSh("panel.networkError")
     };
   }).finally(() => clearTimeout(timer));
 }
@@ -1756,6 +1804,169 @@ function getOverlaySizeForDomain(domain) {
   if (domain === "light") return { width: 320, height: 540 };
   if (domain === "climate") return { width: 320, height: 460 };
   return { width: 300, height: 440 };
+}
+
+// src/components/useExtensionEvents.ts
+import { useEffect as useEffect3, useRef as useRef2, useState as useState3 } from "react";
+var sharedConnections = /* @__PURE__ */ new Map();
+var RECONNECT_BASE_MS = 1e3;
+var RECONNECT_MAX_MS = 15e3;
+function setConnectionStatus(conn, status) {
+  if (conn.status === status) return;
+  conn.status = status;
+  for (const listener of conn.statusListeners) {
+    try {
+      listener(status);
+    } catch (err) {
+      console.warn("[smarthome-events] status_listener_failed", err);
+    }
+  }
+}
+function buildEventsUrl() {
+  const token = getSessionToken();
+  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  return `${getApiBaseUrl()}/extensions/events${query}`;
+}
+function closeConnection(conn) {
+  if (conn.retryTimer) {
+    clearTimeout(conn.retryTimer);
+    conn.retryTimer = null;
+  }
+  if (conn.eventSource) {
+    conn.eventSource.close();
+    conn.eventSource = null;
+  }
+}
+function scheduleReconnect(conn) {
+  if (conn.listeners.size === 0 || conn.retryTimer) return;
+  const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** conn.attempt);
+  conn.attempt += 1;
+  conn.retryTimer = setTimeout(() => {
+    conn.retryTimer = null;
+    if (conn.listeners.size > 0) connect(conn);
+  }, delay);
+}
+function extractExtensionId(payload) {
+  const extension = payload?.extension;
+  if (typeof extension === "string") return extension;
+  if (extension && typeof extension === "object") {
+    const id = extension.id ?? extension.name;
+    if (id) return String(id);
+  }
+  return String(
+    payload?.extensionId ?? payload?.extension_id ?? payload?.skillId ?? payload?.skill_id ?? ""
+  );
+}
+function connect(conn) {
+  if (typeof EventSource === "undefined") {
+    setConnectionStatus(conn, "closed");
+    return;
+  }
+  if (conn.eventSource) return;
+  setConnectionStatus(conn, conn.attempt > 0 ? "reconnecting" : "connecting");
+  let source;
+  try {
+    source = new EventSource(buildEventsUrl());
+  } catch (err) {
+    console.warn("[smarthome-events] event_source_create_failed", err);
+    setConnectionStatus(conn, "reconnecting");
+    scheduleReconnect(conn);
+    return;
+  }
+  conn.eventSource = source;
+  source.onopen = () => {
+    if (conn.eventSource !== source) return;
+    conn.attempt = 0;
+    setConnectionStatus(conn, "open");
+  };
+  source.onmessage = (event) => {
+    if (conn.eventSource !== source) return;
+    let payload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch (err) {
+      console.warn("[smarthome-events] event_parse_failed", err);
+      return;
+    }
+    if (payload?.type !== "extension_event") return;
+    if (extractExtensionId(payload) !== conn.extensionId) return;
+    for (const listener of conn.listeners) {
+      try {
+        listener(payload);
+      } catch (err) {
+        console.warn("[smarthome-events] event_listener_failed", err);
+      }
+    }
+  };
+  source.onerror = () => {
+    if (conn.eventSource !== source) return;
+    source.close();
+    conn.eventSource = null;
+    setConnectionStatus(conn, "reconnecting");
+    scheduleReconnect(conn);
+  };
+}
+function acquireConnection(extensionId) {
+  let conn = sharedConnections.get(extensionId);
+  if (!conn) {
+    conn = {
+      extensionId,
+      eventSource: null,
+      listeners: /* @__PURE__ */ new Set(),
+      statusListeners: /* @__PURE__ */ new Set(),
+      status: "closed",
+      retryTimer: null,
+      attempt: 0
+    };
+    sharedConnections.set(extensionId, conn);
+  }
+  return conn;
+}
+function releaseConnection(conn) {
+  if (conn.listeners.size > 0) return;
+  closeConnection(conn);
+  setConnectionStatus(conn, "closed");
+  sharedConnections.delete(conn.extensionId);
+}
+function useExtensionEvents({
+  extensionId,
+  enabled = true,
+  entityIds,
+  onEvent
+}) {
+  const handlerRef = useRef2(onEvent);
+  handlerRef.current = onEvent;
+  const entityKey = entityIds && entityIds.length > 0 ? [...new Set(entityIds)].sort().join("|") : "";
+  const [status, setStatus] = useState3("closed");
+  useEffect3(() => {
+    if (!enabled || !extensionId) {
+      setStatus("closed");
+      return;
+    }
+    const conn = acquireConnection(extensionId);
+    const listener = (payload) => {
+      if (payload?.eventType === "state_changed") {
+        if (entityKey) {
+          const id = String(payload?.data?.entityId || payload?.data?.device?.id || "");
+          if (!id || !entityKey.split("|").includes(id)) return;
+        }
+      }
+      handlerRef.current(payload);
+    };
+    conn.listeners.add(listener);
+    const statusListener = (next) => setStatus(next);
+    conn.statusListeners.add(statusListener);
+    setStatus(conn.status);
+    if (!conn.eventSource && !conn.retryTimer) {
+      connect(conn);
+    }
+    return () => {
+      conn.listeners.delete(listener);
+      conn.statusListeners.delete(statusListener);
+      releaseConnection(conn);
+    };
+  }, [extensionId, enabled, entityKey]);
+  return status;
 }
 
 // src/components/SvgIcons.tsx
@@ -1858,7 +2069,6 @@ function getDomainSvgIcon(domain, size = 20, color = "currentColor") {
 function getDynamicSvgIcon(device, size = 20, color = "currentColor") {
   const dc = (device.attributes?.deviceClass || device.state?.deviceClass || "").toLowerCase();
   const domain = device.domain.toLowerCase();
-  const name = device.name.toLowerCase();
   if (dc === "temperature") return /* @__PURE__ */ React3.createElement(SvgClimate, { size, color });
   if (dc === "humidity" || dc === "moisture") return /* @__PURE__ */ React3.createElement(SvgDrop, { size, color });
   if (dc === "battery") return /* @__PURE__ */ React3.createElement(SvgBattery, { size, color });
@@ -1872,17 +2082,8 @@ function getDynamicSvgIcon(device, size = 20, color = "currentColor") {
   if (dc === "speed" || dc === "wind_speed") return /* @__PURE__ */ React3.createElement(SvgWind, { size, color });
   if (dc === "gas" || dc === "co" || dc === "co2" || dc === "smoke") return /* @__PURE__ */ React3.createElement(SvgAlert, { size, color });
   if (dc === "signal_strength") return /* @__PURE__ */ React3.createElement(SvgSignal, { size, color });
-  if (name.includes("amanhecer") || name.includes("dawn") || name.includes("nascer")) return /* @__PURE__ */ React3.createElement(SvgSunrise, { size, color });
-  if (name.includes("anoitecer") || name.includes("dusk") || name.includes("p\xF4r") || name.includes("por do sol")) return /* @__PURE__ */ React3.createElement(SvgSunset, { size, color });
-  if (name.includes("meio-dia") || name.includes("noon")) return /* @__PURE__ */ React3.createElement(SvgSun, { size, color });
-  if (name.includes("meia-noite") || name.includes("midnight")) return /* @__PURE__ */ React3.createElement(SvgMoon, { size, color });
-  if (name.includes("bateria") || name.includes("battery")) return /* @__PURE__ */ React3.createElement(SvgBattery, { size, color });
-  if (name.includes("temp")) return /* @__PURE__ */ React3.createElement(SvgClimate, { size, color });
-  if (name.includes("umidade") || name.includes("humidity")) return /* @__PURE__ */ React3.createElement(SvgDrop, { size, color });
-  if (name.includes("vento") || name.includes("wind")) return /* @__PURE__ */ React3.createElement(SvgWind, { size, color });
-  if (name.includes("pressao") || name.includes("press\xE3o")) return /* @__PURE__ */ React3.createElement(SvgGauge, { size, color });
-  if (name.includes("luz") || name.includes("lamp") || name.includes("light")) return /* @__PURE__ */ React3.createElement(SvgLight, { size, color });
-  if (name.includes("tv") || name.includes("televisao") || name.includes("television")) return /* @__PURE__ */ React3.createElement(SvgTv, { size, color });
+  if (domain === "sun") return /* @__PURE__ */ React3.createElement(SvgSun, { size, color });
+  if (domain === "weather") return /* @__PURE__ */ React3.createElement(SvgWeather, { size, color });
   return getDomainSvgIcon(domain, size, color);
 }
 function getWeatherSvgIcon(state, size = 28, color = "currentColor") {
@@ -1992,11 +2193,67 @@ function rgbToHex(r, g, b) {
   const toHex = (n) => n.toString(16).padStart(2, "0");
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
-function ColorWheelPicker({ selectedHex, onChange, onCommit }) {
-  const wheelRef = useRef2(null);
-  const [handlePos, setHandlePos] = useState3({ x: 170, y: 170 });
+function parseHexColor(hex) {
+  const value = String(hex || "").trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(value)) {
+    return [
+      parseInt(value[0] + value[0], 16),
+      parseInt(value[1] + value[1], 16),
+      parseInt(value[2] + value[2], 16)
+    ];
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(value)) {
+    return [
+      parseInt(value.slice(0, 2), 16),
+      parseInt(value.slice(2, 4), 16),
+      parseInt(value.slice(4, 6), 16)
+    ];
+  }
+  return null;
+}
+function rgbToHsl(r, g, b) {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
+  else if (max === gn) h = ((bn - rn) / d + 2) / 6;
+  else h = ((rn - gn) / d + 4) / 6;
+  return [h * 360, s, l];
+}
+var COLOR_WHEEL_SIZE = 200;
+var COLOR_WHEEL_CENTER = COLOR_WHEEL_SIZE / 2;
+var COLOR_WHEEL_MAX_DIST = COLOR_WHEEL_CENTER - 12;
+var DEFAULT_LIGHT_HEX = "#f97316";
+function colorHandleFromHex(selectedHex) {
+  const rgb = parseHexColor(selectedHex) || parseHexColor(DEFAULT_LIGHT_HEX);
+  const [hue, sat] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  const angle = hue * Math.PI / 180;
+  const dist = Math.max(0, Math.min(1, sat)) * COLOR_WHEEL_MAX_DIST;
+  return {
+    x: COLOR_WHEEL_CENTER + dist * Math.sin(angle),
+    y: COLOR_WHEEL_CENTER - dist * Math.cos(angle),
+    hue,
+    sat
+  };
+}
+function ColorWheelPicker({
+  selectedHex,
+  onChange,
+  onCommit,
+  disabled = false,
+  ariaLabel
+}) {
+  const wheelRef = useRef3(null);
+  const handle = colorHandleFromHex(selectedHex);
   const handlePointer = (e) => {
-    if (!wheelRef.current) return;
+    if (disabled || !wheelRef.current) return;
     const rect = wheelRef.current.getBoundingClientRect();
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
@@ -2005,28 +2262,55 @@ function ColorWheelPicker({ selectedHex, onChange, onCommit }) {
     const radius = rect.width / 2;
     const dist = Math.min(radius - 12, Math.sqrt(x * x + y * y));
     const angle = Math.atan2(x, -y);
-    const posX = centerX + dist * Math.sin(angle);
-    const posY = centerY - dist * Math.cos(angle);
-    setHandlePos({ x: posX, y: posY });
-    let hue = (angle * (180 / Math.PI) + 360) % 360;
-    let sat = dist / (radius - 12);
+    const hue = (angle * (180 / Math.PI) + 360) % 360;
+    const sat = dist / (radius - 12);
     const rgb = hslToRgb(hue, sat, 0.5);
     const hex = rgbToHex(rgb[0], rgb[1], rgb[2]);
     onChange(rgb, hex);
+  };
+  const handleKeyDown = (e) => {
+    if (disabled) return;
+    let hue = handle.hue;
+    let sat = handle.sat;
+    if (e.key === "ArrowLeft") hue = (hue - 10 + 360) % 360;
+    else if (e.key === "ArrowRight") hue = (hue + 10) % 360;
+    else if (e.key === "ArrowUp") sat = Math.min(1, sat + 0.08);
+    else if (e.key === "ArrowDown") sat = Math.max(0, sat - 0.08);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rgb = hslToRgb(hue, sat, 0.5);
+    onChange(rgb, rgbToHex(rgb[0], rgb[1], rgb[2]));
   };
   return /* @__PURE__ */ React4.createElement(
     "div",
     {
       ref: wheelRef,
-      className: "sh-color-wheel",
+      className: `sh-color-wheel${disabled ? " is-disabled" : ""}`,
       style: { WebkitAppRegion: "no-drag" },
       onPointerDown: handlePointer,
       onPointerMove: (e) => {
         if (e.buttons === 1) handlePointer(e);
       },
-      onPointerUp: onCommit
+      onPointerUp: onCommit,
+      onPointerCancel: onCommit,
+      role: "slider",
+      tabIndex: disabled ? -1 : 0,
+      "aria-label": ariaLabel,
+      "aria-disabled": disabled || void 0,
+      "aria-valuemin": 0,
+      "aria-valuemax": 360,
+      "aria-valuenow": Math.round(handle.hue),
+      "aria-valuetext": selectedHex,
+      onKeyDown: handleKeyDown
     },
-    /* @__PURE__ */ React4.createElement("div", { className: "sh-color-wheel-handle", style: { left: `${handlePos.x}px`, top: `${handlePos.y}px` } })
+    /* @__PURE__ */ React4.createElement(
+      "div",
+      {
+        className: "sh-color-wheel-handle",
+        style: { left: `${handle.x}px`, top: `${handle.y}px`, background: selectedHex }
+      }
+    )
   );
 }
 function DeviceControlCardContent({
@@ -2035,19 +2319,41 @@ function DeviceControlCardContent({
   onClose,
   onToggle,
   callServiceApi,
-  isOverlay = false
+  isOverlay = false,
+  isOnline = true
 }) {
   const { t } = useSmartHomeI18n();
-  const [currentDevice, setCurrentDevice] = useState3(device);
+  const [currentDevice, setCurrentDevice] = useState4(device);
+  const latestDevicePropRef = React4.useRef(device);
+  latestDevicePropRef.current = device;
+  const [controlError, setControlError] = useState4(null);
   const isUserInteractingRef = React4.useRef(false);
-  const brightnessRef = React4.useRef(currentDevice.state?.brightness ?? 94);
-  const isOnRef = React4.useRef(Boolean(currentDevice.state?.on));
-  const tempPctRef = React4.useRef(85);
-  const selectedRgbHexRef = React4.useRef("#f97316");
+  const initialHex = (() => {
+    if (device.state?.hexColor) return device.state.hexColor;
+    if (Array.isArray(device.state?.rgbColor) && device.state.rgbColor.length === 3) {
+      return rgbToHex(device.state.rgbColor[0], device.state.rgbColor[1], device.state.rgbColor[2]);
+    }
+    return DEFAULT_LIGHT_HEX;
+  })();
+  const initialTempPct = device.state?.colorTempKelvin ? Math.max(0, Math.min(100, Math.round((6500 - device.state.colorTempKelvin) / (6500 - 2e3) * 100))) : 85;
+  const initialBrightness = device.state?.brightness ?? (device.state?.on ? 100 : 0);
+  const initialPlaying = device.state?.isPlaying !== void 0 ? Boolean(device.state.isPlaying) : device.state?.rawState === "playing";
+  const initialMuted = Boolean(device.state?.isMuted);
+  const brightnessRef = React4.useRef(initialBrightness);
+  const isOnRef = React4.useRef(Boolean(device.state?.on));
   const interactionResetTimerRef = React4.useRef(null);
   const brightnessDraggingRef = React4.useRef(false);
   const tempDraggingRef = React4.useRef(false);
+  const finishUserInteraction = () => {
+    isUserInteractingRef.current = false;
+    if (interactionResetTimerRef.current) {
+      clearTimeout(interactionResetTimerRef.current);
+      interactionResetTimerRef.current = null;
+    }
+    setCurrentDevice(latestDevicePropRef.current);
+  };
   React4.useEffect(() => {
+    latestDevicePropRef.current = device;
     if (!isUserInteractingRef.current) {
       setCurrentDevice(device);
     }
@@ -2064,19 +2370,20 @@ function DeviceControlCardContent({
   }, [allDevices, currentDevice, device]);
   const volumeDevice = currentDevice.domain === "media_player" ? currentDevice : effectiveAllDevices.find((candidate) => candidate.domain === "media_player" && (candidate.name.toLowerCase().trim() === currentDevice.name.toLowerCase().trim() || candidate.id === currentDevice.id)) || currentDevice;
   const mediaTargetId = currentDevice.domain === "media_player" ? currentDevice.id : effectiveAllDevices.find((candidate) => candidate.domain === "media_player" && (candidate.name.toLowerCase().trim() === currentDevice.name.toLowerCase().trim() || candidate.id === currentDevice.id))?.id || effectiveAllDevices.find((candidate) => candidate.domain === "media_player")?.id || currentDevice.id;
-  const [brightness, setBrightnessState] = useState3(currentDevice.state?.brightness ?? 94);
-  const [tempPct, setTempPctState] = useState3(85);
-  const [activeTab, setActiveTab] = useState3("brightness");
-  const [selectedRgbHex, setSelectedRgbHex] = useState3("#f97316");
-  const [isOn, setIsOn] = useState3(Boolean(currentDevice.state?.on));
-  const [isPlaying, setIsPlaying] = useState3(true);
-  const [isMuted, setIsMuted] = useState3(false);
-  const [showInputSelector, setShowInputSelector] = useState3(false);
+  const [brightness, setBrightnessState] = useState4(initialBrightness);
+  const [tempPct, setTempPctState] = useState4(initialTempPct);
+  const [activeTab, setActiveTab] = useState4("brightness");
+  const [selectedRgbHex, setSelectedRgbHex] = useState4(initialHex);
+  const [isOn, setIsOn] = useState4(Boolean(currentDevice.state?.on));
+  const [isPlaying, setIsPlaying] = useState4(initialPlaying);
+  const [isMuted, setIsMuted] = useState4(initialMuted);
+  const [showInputSelector, setShowInputSelector] = useState4(false);
   const initialVolumePercent = volumeToPercent(volumeDevice.state?.volume);
-  const [volumePercent, setVolumePercent] = useState3(initialVolumePercent);
-  const volumePercentRef = useRef2(initialVolumePercent);
-  const [activeVolumeButton, setActiveVolumeButton] = useState3(null);
-  const volumeFeedbackTimerRef = useRef2(null);
+  const [volumePercent, setVolumePercent] = useState4(initialVolumePercent);
+  const volumePercentRef = useRef3(initialVolumePercent);
+  const volumeQueueRef = useRef3(Promise.resolve());
+  const [activeVolumeButton, setActiveVolumeButton] = useState4(null);
+  const volumeFeedbackTimerRef = useRef3(null);
   React4.useEffect(() => {
     if (isUserInteractingRef.current) return;
     if (currentDevice.state?.on !== void 0) {
@@ -2089,19 +2396,16 @@ function DeviceControlCardContent({
     }
     if (currentDevice.state?.hexColor) {
       setSelectedRgbHex(currentDevice.state.hexColor);
-      selectedRgbHexRef.current = currentDevice.state.hexColor;
     } else if (Array.isArray(currentDevice.state?.rgbColor) && currentDevice.state.rgbColor.length === 3) {
       const rgb = currentDevice.state.rgbColor;
       const hex = `#${rgb[0].toString(16).padStart(2, "0")}${rgb[1].toString(16).padStart(2, "0")}${rgb[2].toString(16).padStart(2, "0")}`;
       setSelectedRgbHex(hex);
-      selectedRgbHexRef.current = hex;
     }
     if (currentDevice.state?.colorTempKelvin) {
       const pct = Math.max(0, Math.min(100, Math.round((6500 - currentDevice.state.colorTempKelvin) / (6500 - 2e3) * 100)));
       setTempPctState(pct);
-      tempPctRef.current = pct;
     }
-    if (currentDevice.domain === "media_player") {
+    if (currentDevice.domain === "media_player" || currentDevice.domain === "remote") {
       if (currentDevice.state?.isPlaying !== void 0) {
         setIsPlaying(currentDevice.state.isPlaying);
       } else if (currentDevice.state?.rawState) {
@@ -2118,60 +2422,42 @@ function DeviceControlCardContent({
     volumePercentRef.current = nextVolumePercent;
     setVolumePercent(nextVolumePercent);
   }, [volumeDevice.state?.volume]);
-  React4.useEffect(() => {
-    let eventSource = null;
-    try {
-      const sseUrl = `${getApiBaseUrl()}/extensions/events`;
-      eventSource = new EventSource(sseUrl);
-      eventSource.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload.type === "extension_event" && payload.eventType === "state_changed") {
-            const updatedDevice = payload.data?.device;
-            if (updatedDevice) {
-              const isMatchCurrent = updatedDevice.id === currentDevice.id || updatedDevice.name.toLowerCase().trim() === currentDevice.name.toLowerCase().trim();
-              const isMatchVolume = updatedDevice.id === volumeDevice.id || updatedDevice.name.toLowerCase().trim() === volumeDevice.name.toLowerCase().trim();
-              if (isMatchCurrent) {
-                if (!isUserInteractingRef.current) {
-                  setCurrentDevice((prev) => ({
-                    ...prev,
-                    ...updatedDevice,
-                    state: { ...prev.state, ...updatedDevice.state },
-                    attributes: { ...prev.attributes, ...updatedDevice.attributes }
-                  }));
-                } else {
-                  const sseBrightness = updatedDevice.state?.brightness;
-                  const sseOn = updatedDevice.state?.on;
-                  const onMatches = sseOn === void 0 || sseOn === isOnRef.current;
-                  const brightnessMatches = sseBrightness == null || Math.abs(sseBrightness - brightnessRef.current) <= 1;
-                  const confirmed = !payload.data?.optimistic && onMatches && brightnessMatches && (sseOn !== void 0 || sseBrightness != null);
-                  if (confirmed) {
-                    isUserInteractingRef.current = false;
-                    if (interactionResetTimerRef.current) {
-                      clearTimeout(interactionResetTimerRef.current);
-                      interactionResetTimerRef.current = null;
-                    }
-                  }
-                }
-              }
-              if (isMatchVolume && updatedDevice.state?.volume !== void 0 && updatedDevice.state.volume !== null) {
-                const nextVol = volumeToPercent(updatedDevice.state.volume);
-                setVolumePercent(nextVol);
-                volumePercentRef.current = nextVol;
-              }
-            }
+  const sseStatus = useExtensionEvents({
+    extensionId: "momai-smarthome",
+    enabled: true,
+    entityIds: [currentDevice.id, volumeDevice.id],
+    onEvent: (payload) => {
+      if (payload?.eventType !== "state_changed") return;
+      const updatedDevice = payload.data?.device;
+      if (!updatedDevice?.id) return;
+      const isMatchCurrent = updatedDevice.id === currentDevice.id;
+      const isMatchVolume = updatedDevice.id === volumeDevice.id;
+      if (isMatchCurrent) {
+        if (!isUserInteractingRef.current) {
+          setCurrentDevice((prev) => ({
+            ...prev,
+            ...updatedDevice,
+            state: { ...prev.state, ...updatedDevice.state },
+            attributes: { ...prev.attributes, ...updatedDevice.attributes }
+          }));
+        } else {
+          const sseBrightness = updatedDevice.state?.brightness;
+          const sseOn = updatedDevice.state?.on;
+          const onMatches = sseOn === void 0 || sseOn === isOnRef.current;
+          const brightnessMatches = sseBrightness == null || Math.abs(sseBrightness - brightnessRef.current) <= 1;
+          const confirmed = !payload.data?.optimistic && onMatches && brightnessMatches && (sseOn !== void 0 || sseBrightness != null);
+          if (confirmed) {
+            finishUserInteraction();
           }
-        } catch (err) {
         }
-      };
-    } catch (err) {
-    }
-    return () => {
-      if (eventSource) {
-        eventSource.close();
       }
-    };
-  }, [currentDevice.id, currentDevice.name, volumeDevice.id, volumeDevice.name]);
+      if (isMatchVolume && updatedDevice.state?.volume !== void 0 && updatedDevice.state.volume !== null) {
+        const nextVol = volumeToPercent(updatedDevice.state.volume);
+        setVolumePercent(nextVol);
+        volumePercentRef.current = nextVol;
+      }
+    }
+  });
   React4.useEffect(() => {
     return () => {
       if (volumeFeedbackTimerRef.current) {
@@ -2193,9 +2479,10 @@ function DeviceControlCardContent({
     { key: "color.pastelPink", color: "#f472b6", rgb: [244, 114, 182] },
     { key: "color.coralRed", color: "#f87171", rgb: [248, 113, 113] }
   ];
+  const commandFailed = (res) => res?.ok === false || res?.success === false || Boolean(res?.error);
   async function defaultCallService(domain, service, data = {}, providerType = "homeassistant") {
     return extFetch("/extensions/momai-smarthome/command", {
-      toolName: "callService",
+      toolName: "call_service",
       args: { domain, service, data, providerType }
     });
   }
@@ -2205,7 +2492,7 @@ function DeviceControlCardContent({
         const res = await callServiceApi(domain, service, data, "homeassistant");
         if (res !== void 0) return res;
       } catch (err) {
-        console.warn("[SmartHome] callServiceApi failed:", err);
+        console.warn("[SmartHome] call_service_api_failed", err);
       }
     }
     const winApi = window.api;
@@ -2213,25 +2500,32 @@ function DeviceControlCardContent({
       try {
         return await winApi.callService(domain, service, data, "homeassistant");
       } catch (err) {
-        console.warn("[SmartHome] window.api.callService failed:", err);
+        console.warn("[SmartHome] window_api_call_service_failed", err);
       }
     }
     return defaultCallService(domain, service, data, "homeassistant");
   };
+  const reportControlFailure = (err) => {
+    if (err !== void 0) console.warn("[SmartHome] control_command_failed", err);
+    setControlError(t("errors.commandFailed"));
+    finishUserInteraction();
+  };
+  const sendThrottledService = (args) => {
+    executeService("light", "turn_on", { entity_id: device.id, ...args }).then((res) => {
+      if (commandFailed(res)) reportControlFailure();
+    }).catch((err) => reportControlFailure(err));
+  };
   const brightnessThrottle = useThrottledSend(SLIDER_THROTTLE_MS, (pct) => {
-    executeService("light", "turn_on", { entity_id: device.id, brightness_pct: pct }).catch(() => {
-      isUserInteractingRef.current = false;
-    });
+    if (!isOnline) return;
+    sendThrottledService({ brightness_pct: pct });
   });
   const tempThrottle = useThrottledSend(SLIDER_THROTTLE_MS, (kelvin) => {
-    executeService("light", "turn_on", { entity_id: device.id, color_temp_kelvin: kelvin }).catch(() => {
-      isUserInteractingRef.current = false;
-    });
+    if (!isOnline) return;
+    sendThrottledService({ color_temp_kelvin: kelvin });
   });
   const colorThrottle = useThrottledSend(COLOR_THROTTLE_MS, (rgb) => {
-    executeService("light", "turn_on", { entity_id: device.id, rgb_color: rgb }).catch(() => {
-      isUserInteractingRef.current = false;
-    });
+    if (!isOnline) return;
+    sendThrottledService({ rgb_color: rgb });
   });
   React4.useEffect(() => {
     if (device.domain !== "remote" && device.domain !== "media_player") return;
@@ -2245,7 +2539,7 @@ function DeviceControlCardContent({
       try {
         const result = await extFetch(
           "/extensions/momai-smarthome/command",
-          { toolName: "getDeviceState", args: { deviceId: volumeDevice.id, providerType: "homeassistant" } },
+          { toolName: "get_device_state", args: { deviceId: volumeDevice.id, providerType: "homeassistant" } },
           4e3
         );
         if (result?.ok === false) {
@@ -2262,7 +2556,8 @@ function DeviceControlCardContent({
         const nextVolumePercent = volumeToPercent(refreshedDevice.state.volume);
         volumePercentRef.current = nextVolumePercent;
         setVolumePercent(nextVolumePercent);
-      } catch {
+      } catch (err) {
+        console.warn("[SmartHome] volume_sync_failed", err);
         consecutiveErrors++;
         if (consecutiveErrors >= 2) backoffUntil = Date.now() + 3e4;
       } finally {
@@ -2275,37 +2570,54 @@ function DeviceControlCardContent({
       disposed = true;
       window.clearInterval(intervalId);
     };
-  }, [device.domain, volumeDevice.id, volumeDevice.name]);
+  }, [device.domain, volumeDevice.id]);
   const beginUserInteraction = () => {
     isUserInteractingRef.current = true;
     if (interactionResetTimerRef.current) {
       clearTimeout(interactionResetTimerRef.current);
     }
     interactionResetTimerRef.current = setTimeout(() => {
-      isUserInteractingRef.current = false;
-      interactionResetTimerRef.current = null;
+      finishUserInteraction();
     }, 4500);
   };
   const handleBrightnessChange = (pct) => {
+    if (!isOnline) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    setControlError(null);
     beginUserInteraction();
-    setBrightnessState(pct);
-    brightnessRef.current = pct;
-    if (pct > 0 && !isOn) setIsOn(true);
-    if (pct === 0 && isOn) setIsOn(false);
-    brightnessThrottle.schedule(pct);
+    setBrightnessState(clamped);
+    brightnessRef.current = clamped;
+    if (clamped > 0 && !isOn) {
+      setIsOn(true);
+      isOnRef.current = true;
+    }
+    if (clamped === 0 && isOn) {
+      setIsOn(false);
+      isOnRef.current = false;
+    }
+    brightnessThrottle.schedule(clamped);
   };
   const handleTempSliderChange = (pct) => {
+    if (!isOnline) return;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    setControlError(null);
     beginUserInteraction();
-    setTempPctState(pct);
-    tempPctRef.current = pct;
-    if (!isOn) setIsOn(true);
-    tempThrottle.schedule(Math.round(6500 - pct / 100 * (6500 - 2e3)));
+    setTempPctState(clamped);
+    if (!isOn) {
+      setIsOn(true);
+      isOnRef.current = true;
+    }
+    tempThrottle.schedule(Math.round(6500 - clamped / 100 * (6500 - 2e3)));
   };
   const handleColorChange = (rgb, hex) => {
+    if (!isOnline) return;
+    setControlError(null);
     beginUserInteraction();
     setSelectedRgbHex(hex);
-    selectedRgbHexRef.current = hex;
-    if (!isOn) setIsOn(true);
+    if (!isOn) {
+      setIsOn(true);
+      isOnRef.current = true;
+    }
     colorThrottle.schedule(rgb);
   };
   const pctFromPointer = (event) => {
@@ -2319,7 +2631,8 @@ function DeviceControlCardContent({
     draggingRef.current = true;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
+    } catch (err) {
+      console.warn("[SmartHome] pointer_capture_failed", err);
     }
   };
   const endSliderDrag = (event, draggingRef, flush) => {
@@ -2327,7 +2640,8 @@ function DeviceControlCardContent({
     draggingRef.current = false;
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
+    } catch (err) {
+      console.warn("[SmartHome] pointer_release_failed", err);
     }
     flush();
   };
@@ -2340,6 +2654,11 @@ function DeviceControlCardContent({
   const desiredToggleStateRef = React4.useRef(null);
   const lastSentToggleStateRef = React4.useRef(null);
   const handleToggle = async () => {
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return;
+    }
+    setControlError(null);
     const nextState = !isOnRef.current;
     beginUserInteraction();
     setIsOn(nextState);
@@ -2367,8 +2686,9 @@ function DeviceControlCardContent({
         });
         try {
           const results = await Promise.all(promises);
-          const failed = results.some((r) => !r || r.ok === false || r.success === false || Boolean(r.error));
+          const failed = results.some((r) => !r || commandFailed(r));
           if (failed) {
+            setControlError(t("errors.commandFailed"));
             if (desiredToggleStateRef.current === null) {
               const rollbackState = lastSentToggleStateRef.current !== null ? lastSentToggleStateRef.current : !targetState;
               setIsOn(rollbackState);
@@ -2381,7 +2701,9 @@ function DeviceControlCardContent({
             lastSentToggleStateRef.current = targetState;
             beginUserInteraction();
           }
-        } catch {
+        } catch (err) {
+          console.warn("[SmartHome] toggle_command_failed", err);
+          setControlError(t("errors.commandFailed"));
           if (desiredToggleStateRef.current === null) {
             const rollbackState = lastSentToggleStateRef.current !== null ? lastSentToggleStateRef.current : !targetState;
             setIsOn(rollbackState);
@@ -2398,20 +2720,40 @@ function DeviceControlCardContent({
     }
   };
   const handleSendRemoteCommand = async (command) => {
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return false;
+    }
+    setControlError(null);
     const targetId = device.id;
     const domain = device.domain;
     const cmdUpper = command.toUpperCase();
     if (cmdUpper === "PLAY" || cmdUpper === "PAUSE" || cmdUpper === "PLAY_PAUSE") {
-      await executeService("media_player", "media_play_pause", { entity_id: mediaTargetId });
-      return;
+      try {
+        const res = await executeService("media_player", "media_play_pause", { entity_id: mediaTargetId });
+        return !commandFailed(res);
+      } catch (err) {
+        console.warn("[SmartHome] media_play_pause_failed", err);
+        return false;
+      }
     }
     if (cmdUpper === "PREV" || cmdUpper === "PREVIOUS") {
-      await executeService("media_player", "media_previous_track", { entity_id: mediaTargetId });
-      return;
+      try {
+        const res = await executeService("media_player", "media_previous_track", { entity_id: mediaTargetId });
+        return !commandFailed(res);
+      } catch (err) {
+        console.warn("[SmartHome] media_previous_track_failed", err);
+        return false;
+      }
     }
     if (cmdUpper === "NEXT") {
-      await executeService("media_player", "media_next_track", { entity_id: mediaTargetId });
-      return;
+      try {
+        const res = await executeService("media_player", "media_next_track", { entity_id: mediaTargetId });
+        return !commandFailed(res);
+      } catch (err) {
+        console.warn("[SmartHome] media_next_track_failed", err);
+        return false;
+      }
     }
     if (cmdUpper === "YOUTUBE" || cmdUpper === "NETFLIX") {
       const sourceName = cmdUpper === "YOUTUBE" ? "YouTube" : "Netflix";
@@ -2419,39 +2761,32 @@ function DeviceControlCardContent({
       const mediaPlayers = effectiveAllDevices.filter((d) => d.domain === "media_player");
       const mediaId = mediaPlayers.find((d) => d.state?.rawState !== "unavailable" && d.state?.volume != null)?.id || mediaPlayers.find((d) => d.state?.rawState !== "unavailable")?.id || volumeDevice?.id || targetId;
       const candidateRemote2 = effectiveAllDevices.find((d) => d.domain === "remote") || (targetId !== mediaId ? { id: targetId } : null);
-      console.log(`[SmartHome] YouTube/Netflix: mediaId=${mediaId} candidateRemote=${candidateRemote2?.id} targetId=${targetId} allDomains=${effectiveAllDevices.map((d) => d.id).join(",")}`);
       try {
-        console.log(`[SmartHome] YouTube/Netflix: trying media_player.play_media on ${mediaId}`);
         const res = await executeService("media_player", "play_media", {
           entity_id: mediaId,
           media_content_type: "app",
           media_content_id: appId
         });
-        console.log("[SmartHome] YouTube/Netflix: media_player.play_media result:", JSON.stringify(res));
-        if (res?.success !== false && res?.ok !== false) return;
-      } catch (e) {
-        console.log("[SmartHome] YouTube/Netflix: media_player.play_media threw:", e);
+        if (!commandFailed(res)) return true;
+      } catch (err) {
+        console.warn("[SmartHome] app_play_media_failed", err);
       }
       if (candidateRemote2) {
         try {
-          console.log(`[SmartHome] YouTube/Netflix: trying remote.turn_on on ${candidateRemote2.id}`);
           const res = await executeService("remote", "turn_on", {
             entity_id: candidateRemote2.id,
             activity: appId
           });
-          console.log("[SmartHome] YouTube/Netflix: remote.turn_on result:", JSON.stringify(res));
-          if (res?.success !== false && res?.ok !== false) return;
-        } catch (e) {
-          console.log("[SmartHome] YouTube/Netflix: remote.turn_on threw:", e);
+          if (!commandFailed(res)) return true;
+        } catch (err) {
+          console.warn("[SmartHome] app_remote_turn_on_failed", err);
         }
       }
       try {
-        console.log(`[SmartHome] YouTube/Netflix: trying media_player.select_source on ${mediaId}`);
         const res = await executeService("media_player", "select_source", { entity_id: mediaId, source: sourceName });
-        console.log("[SmartHome] YouTube/Netflix: media_player.select_source result:", JSON.stringify(res));
-        if (res?.success !== false && res?.ok !== false) return;
-      } catch (e) {
-        console.log("[SmartHome] YouTube/Netflix: media_player.select_source threw:", e);
+        if (!commandFailed(res)) return true;
+      } catch (err) {
+        console.warn("[SmartHome] app_select_source_failed", err);
       }
     }
     const androidTvCommandMap = {
@@ -2473,8 +2808,9 @@ function DeviceControlCardContent({
             entity_id: remoteTargetId,
             command: [cmdCandidate]
           });
-          if (res?.success !== false && res?.ok !== false) return;
+          if (!commandFailed(res)) return true;
         } catch (err) {
+          console.warn("[SmartHome] remote_send_command_failed", err);
         }
       }
     }
@@ -2485,8 +2821,9 @@ function DeviceControlCardContent({
           media_content_type: "action",
           media_content_id: cmdCandidate
         });
-        if (res?.success !== false && res?.ok !== false) return;
-      } catch (e) {
+        if (!commandFailed(res)) return true;
+      } catch (err) {
+        console.warn("[SmartHome] media_play_media_action_failed", err);
       }
       try {
         const res = await executeService("media_player", "play_media", {
@@ -2494,34 +2831,53 @@ function DeviceControlCardContent({
           media_content_type: "key",
           media_content_id: cmdCandidate
         });
-        if (res?.success !== false && res?.ok !== false) return;
-      } catch (e) {
+        if (!commandFailed(res)) return true;
+      } catch (err) {
+        console.warn("[SmartHome] media_play_media_key_failed", err);
       }
     }
     for (const cmdCandidate of candidates) {
       try {
-        await executeService("remote", "send_command", {
+        const res = await executeService("remote", "send_command", {
           entity_id: targetId,
           command: [cmdCandidate]
         });
-        return;
-      } catch (e) {
+        if (!commandFailed(res)) return true;
+      } catch (err) {
+        console.warn("[SmartHome] remote_send_command_fallback_failed", err);
       }
     }
+    return false;
   };
   const handleSelectSource = async (source) => {
-    setShowInputSelector(false);
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return;
+    }
+    setControlError(null);
     try {
-      await extFetch("/extensions/momai-smarthome/command", {
+      const res = await extFetch("/extensions/momai-smarthome/command", {
         toolName: "control_tv_remote",
         args: { device_name: device.id, command: source }
       });
+      if (commandFailed(res)) {
+        setControlError(t("errors.commandFailed"));
+        return;
+      }
+      setShowInputSelector(false);
     } catch (err) {
-      console.warn("[SmartHome] Falha ao trocar a entrada da TV:", err);
+      console.warn("[SmartHome] select_source_failed", err);
+      setControlError(t("errors.commandFailed"));
     }
   };
   const handleVolumeChange = async (direction) => {
-    const nextVolumePercent = Math.max(0, Math.min(100, volumePercentRef.current + (direction === "up" ? 1 : -1)));
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return;
+    }
+    setControlError(null);
+    const previousPercent = volumePercentRef.current;
+    const nextVolumePercent = Math.max(0, Math.min(100, previousPercent + (direction === "up" ? 1 : -1)));
     volumePercentRef.current = nextVolumePercent;
     setVolumePercent(nextVolumePercent);
     setActiveVolumeButton(direction);
@@ -2530,22 +2886,76 @@ function DeviceControlCardContent({
     }
     volumeFeedbackTimerRef.current = setTimeout(() => setActiveVolumeButton(null), 1200);
     const volumeLevel = nextVolumePercent / 100;
-    console.log(`[SmartHome] handleVolumeChange ${direction} -> ${nextVolumePercent}% device=${volumeDevice.id}`);
-    let result = await executeService("media_player", "volume_set", { entity_id: volumeDevice.id, volume_level: volumeLevel });
-    console.log("[SmartHome] handleVolumeChange volume_set result:", JSON.stringify(result));
-    if (result && result.ok === false) {
-      const service = direction === "up" ? "volume_up" : "volume_down";
-      console.log("[SmartHome] handleVolumeChange: volume_set failed, trying", service);
-      result = await executeService("media_player", service, { entity_id: volumeDevice.id });
-      console.log("[SmartHome] handleVolumeChange fallback result:", JSON.stringify(result));
+    const task = volumeQueueRef.current.then(async () => {
+      let result;
+      try {
+        result = await executeService("media_player", "volume_set", { entity_id: volumeDevice.id, volume_level: volumeLevel });
+        if (commandFailed(result)) {
+          const service = direction === "up" ? "volume_up" : "volume_down";
+          result = await executeService("media_player", service, { entity_id: volumeDevice.id });
+        }
+      } catch (err) {
+        console.warn("[SmartHome] volume_command_failed", err);
+        result = { ok: false };
+      }
+      if (commandFailed(result)) {
+        if (volumePercentRef.current === nextVolumePercent) {
+          volumePercentRef.current = previousPercent;
+          setVolumePercent(previousPercent);
+        }
+        setControlError(t("errors.commandFailed"));
+      }
+    });
+    volumeQueueRef.current = task.catch((err) => {
+      console.warn("[SmartHome] volume_queue_failed", err);
+    });
+    await task;
+  };
+  const handlePlayPause = async () => {
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return;
     }
-    if (result && result.ok === false) {
-      const revertedVolume = volumePercentRef.current - (direction === "up" ? 1 : -1);
-      volumePercentRef.current = Math.max(0, Math.min(100, revertedVolume));
-      setVolumePercent(volumePercentRef.current);
+    const previous = isPlaying;
+    const next = !previous;
+    setIsPlaying(next);
+    const ok = await handleSendRemoteCommand(next ? "PLAY" : "PAUSE");
+    if (!ok) {
+      setIsPlaying(previous);
+      setControlError(t("errors.commandFailed"));
     }
   };
-  const currentDynamicIcon = getDynamicSvgIcon(device, 20, "#ffffff");
+  const handleMuteToggle = async () => {
+    if (!isOnline) {
+      setControlError(t("errors.serverUnavailable"));
+      return;
+    }
+    setControlError(null);
+    const previous = isMuted;
+    const next = !previous;
+    setIsMuted(next);
+    try {
+      const res = await executeService("media_player", "volume_mute", {
+        entity_id: volumeDevice.id,
+        is_volume_muted: next
+      });
+      if (commandFailed(res)) {
+        setIsMuted(previous);
+        setControlError(t("errors.commandFailed"));
+      }
+    } catch (err) {
+      console.warn("[SmartHome] volume_mute_failed", err);
+      setIsMuted(previous);
+      setControlError(t("errors.commandFailed"));
+    }
+  };
+  const runRemoteCommand = async (command) => {
+    const ok = await handleSendRemoteCommand(command);
+    if (!ok) setControlError(t("errors.commandFailed"));
+  };
+  const currentDynamicIcon = getDynamicSvgIcon(device, 20);
+  const staleStatus = !isOnline ? t("status.reconnecting") : sseStatus === "reconnecting" || sseStatus === "connecting" ? t("status.stale") : "";
+  const banners = /* @__PURE__ */ React4.createElement(React4.Fragment, null, staleStatus && /* @__PURE__ */ React4.createElement("div", { className: "sh-inline-status", role: "status" }, staleStatus), controlError && /* @__PURE__ */ React4.createElement("div", { className: "sh-inline-error", role: "alert" }, controlError));
   if (device.domain === "remote" || device.domain === "media_player") {
     const rawSources = device.attributes?.source_list || currentDevice.attributes?.source_list;
     const defaultSources = ["TV", "HDMI 1", "HDMI 2", "AV"];
@@ -2557,6 +2967,7 @@ function DeviceControlCardContent({
     return /* @__PURE__ */ React4.createElement("div", { className: "sh-modal-detail", style: isOverlay ? { WebkitAppRegion: "drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
         className: "sh-modal-close-btn",
         title: t("actions.close"),
         "aria-label": t("actions.close"),
@@ -2567,28 +2978,66 @@ function DeviceControlCardContent({
         style: { WebkitAppRegion: "no-drag", pointerEvents: "auto", cursor: "pointer" }
       },
       "\u2715"
-    ), /* @__PURE__ */ React4.createElement("div", { className: "sh-modal-remote-content" }, /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-header" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-remote-pill-tag" }, t("remote.smartRemote")), /* @__PURE__ */ React4.createElement("h3", { className: "sh-remote-title" }, device.name), /* @__PURE__ */ React4.createElement("p", { className: "sh-remote-state" }, isOn ? `\u25CF ${t("device.on")}` : `\u25CB ${t("device.off")}`, " \u2022 ", device.room || t("remote.defaultRoom"))), /* @__PURE__ */ React4.createElement("div", { className: "sh-dpad-ring", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { className: "sh-dpad-btn up", title: t("remote.navUp"), "aria-label": t("remote.navUp"), onClick: () => handleSendRemoteCommand("UP") }, "\u25B2"), /* @__PURE__ */ React4.createElement("button", { className: "sh-dpad-btn down", title: t("remote.navDown"), "aria-label": t("remote.navDown"), onClick: () => handleSendRemoteCommand("DOWN") }, "\u25BC"), /* @__PURE__ */ React4.createElement("button", { className: "sh-dpad-btn left", title: t("remote.navLeft"), "aria-label": t("remote.navLeft"), onClick: () => handleSendRemoteCommand("LEFT") }, "\u25C0"), /* @__PURE__ */ React4.createElement("button", { className: "sh-dpad-btn right", title: t("remote.navRight"), "aria-label": t("remote.navRight"), onClick: () => handleSendRemoteCommand("RIGHT") }, "\u25B6"), /* @__PURE__ */ React4.createElement("button", { className: "sh-dpad-center", title: t("remote.confirm"), "aria-label": t("remote.confirm"), onClick: () => handleSendRemoteCommand("ENTER") }, "OK")), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-actions-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { className: "sh-remote-action-btn", title: t("remote.back"), "aria-label": t("remote.back"), onClick: () => handleSendRemoteCommand("BACK") }, /* @__PURE__ */ React4.createElement(SvgBack, { size: 18 })), /* @__PURE__ */ React4.createElement("button", { className: "sh-remote-action-btn", title: t("remote.home"), "aria-label": t("remote.home"), onClick: () => handleSendRemoteCommand("HOME") }, /* @__PURE__ */ React4.createElement(SvgHome, { size: 18 })), /* @__PURE__ */ React4.createElement("button", { className: `sh-remote-action-btn ${showInputSelector ? "active" : ""}`, title: t("remote.inputs"), "aria-label": t("remote.inputs"), onClick: () => setShowInputSelector(!showInputSelector) }, /* @__PURE__ */ React4.createElement(SvgTv, { size: 18 })), /* @__PURE__ */ React4.createElement("button", { className: "sh-remote-action-btn youtube-pill", title: t("remote.youtube"), "aria-label": t("remote.youtube"), onClick: () => handleSendRemoteCommand("YOUTUBE") }, /* @__PURE__ */ React4.createElement(SvgYoutube, null)), /* @__PURE__ */ React4.createElement("button", { className: `sh-remote-action-btn power ${isOn ? "active" : ""}`, title: isOn ? t("remote.powerOff") : t("remote.powerOn"), "aria-label": isOn ? t("remote.powerOff") : t("remote.powerOn"), onClick: handleToggle }, /* @__PURE__ */ React4.createElement(SvgPower, { size: 18, color: "#ffffff" }))), showInputSelector && /* @__PURE__ */ React4.createElement("div", { className: "sh-input-selector-popover", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("div", { className: "sh-input-grid" }, inputSources.map((src) => /* @__PURE__ */ React4.createElement("button", { key: src, className: "sh-input-chip", title: t("remote.switchToInput", { src }), "aria-label": t("remote.switchToInput", { src }), onClick: () => handleSelectSource(src) }, /* @__PURE__ */ React4.createElement(SvgTv, { size: 14 }), " ", src)))), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-media-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { className: "sh-remote-icon-btn", title: t("remote.prev"), "aria-label": t("remote.prev"), onClick: () => handleSendRemoteCommand("PREV") }, /* @__PURE__ */ React4.createElement(SvgPrev, { size: 18 })), /* @__PURE__ */ React4.createElement(
+    ), banners, /* @__PURE__ */ React4.createElement("div", { className: "sh-modal-remote-content" }, /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-header" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-remote-pill-tag" }, t("remote.smartRemote")), /* @__PURE__ */ React4.createElement("h3", { className: "sh-remote-title" }, device.name), /* @__PURE__ */ React4.createElement("p", { className: "sh-remote-state" }, isOn ? `\u25CF ${t("device.on")}` : `\u25CB ${t("device.off")}`, " \u2022 ", device.room || t("remote.defaultRoom"))), /* @__PURE__ */ React4.createElement("div", { className: "sh-dpad-ring", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-dpad-btn up", title: t("remote.navUp"), "aria-label": t("remote.navUp"), onClick: () => void runRemoteCommand("UP") }, "\u25B2"), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-dpad-btn down", title: t("remote.navDown"), "aria-label": t("remote.navDown"), onClick: () => void runRemoteCommand("DOWN") }, "\u25BC"), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-dpad-btn left", title: t("remote.navLeft"), "aria-label": t("remote.navLeft"), onClick: () => void runRemoteCommand("LEFT") }, "\u25C0"), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-dpad-btn right", title: t("remote.navRight"), "aria-label": t("remote.navRight"), onClick: () => void runRemoteCommand("RIGHT") }, "\u25B6"), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-dpad-center", title: t("remote.confirm"), "aria-label": t("remote.confirm"), onClick: () => void runRemoteCommand("ENTER") }, "OK")), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-actions-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-remote-action-btn", title: t("remote.back"), "aria-label": t("remote.back"), onClick: () => void runRemoteCommand("BACK") }, /* @__PURE__ */ React4.createElement(SvgBack, { size: 18 })), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-remote-action-btn", title: t("remote.home"), "aria-label": t("remote.home"), onClick: () => void runRemoteCommand("HOME") }, /* @__PURE__ */ React4.createElement(SvgHome, { size: 18 })), /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
+        disabled: !isOnline,
+        "aria-expanded": showInputSelector,
+        className: `sh-remote-action-btn ${showInputSelector ? "active" : ""}`,
+        title: t("remote.inputs"),
+        "aria-label": t("remote.inputs"),
+        onClick: () => setShowInputSelector(!showInputSelector)
+      },
+      /* @__PURE__ */ React4.createElement(SvgTv, { size: 18 })
+    ), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-remote-action-btn youtube-pill", title: t("remote.youtube"), "aria-label": t("remote.youtube"), onClick: () => void runRemoteCommand("YOUTUBE") }, /* @__PURE__ */ React4.createElement(SvgYoutube, null)), /* @__PURE__ */ React4.createElement(
+      "button",
+      {
+        type: "button",
+        disabled: !isOnline,
+        "aria-pressed": isOn,
+        className: `sh-remote-action-btn power ${isOn ? "active" : ""}`,
+        title: isOn ? t("remote.powerOff") : t("remote.powerOn"),
+        "aria-label": isOn ? t("remote.powerOff") : t("remote.powerOn"),
+        onClick: () => void handleToggle()
+      },
+      /* @__PURE__ */ React4.createElement(SvgPower, { size: 18 })
+    )), showInputSelector && /* @__PURE__ */ React4.createElement("div", { className: "sh-input-selector-popover", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("div", { className: "sh-input-grid" }, inputSources.map((src) => /* @__PURE__ */ React4.createElement(
+      "button",
+      {
+        type: "button",
+        disabled: !isOnline,
+        key: src,
+        className: "sh-input-chip",
+        title: t("remote.switchToInput", { src }),
+        "aria-label": t("remote.switchToInput", { src }),
+        onClick: () => void handleSelectSource(src)
+      },
+      /* @__PURE__ */ React4.createElement(SvgTv, { size: 14 }),
+      " ",
+      src
+    )))), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-media-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-remote-icon-btn", title: t("remote.prev"), "aria-label": t("remote.prev"), onClick: () => void runRemoteCommand("PREV") }, /* @__PURE__ */ React4.createElement(SvgPrev, { size: 18 })), /* @__PURE__ */ React4.createElement(
+      "button",
+      {
+        type: "button",
+        disabled: !isOnline,
+        "aria-pressed": isPlaying,
         className: "sh-remote-icon-btn main",
         title: isPlaying ? t("remote.pause") : t("remote.play"),
         "aria-label": isPlaying ? t("remote.pause") : t("remote.play"),
-        onClick: () => {
-          setIsPlaying(!isPlaying);
-          handleSendRemoteCommand(isPlaying ? "PAUSE" : "PLAY");
-        }
+        onClick: () => void handlePlayPause()
       },
-      isPlaying ? /* @__PURE__ */ React4.createElement(SvgPause, { size: 18, color: "#ffffff" }) : /* @__PURE__ */ React4.createElement(SvgPlay, { size: 18, color: "#ffffff" })
-    ), /* @__PURE__ */ React4.createElement("button", { className: "sh-remote-icon-btn", title: t("remote.next"), "aria-label": t("remote.next"), onClick: () => handleSendRemoteCommand("NEXT") }, /* @__PURE__ */ React4.createElement(SvgNext, { size: 18 }))), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-vol-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
+      isPlaying ? /* @__PURE__ */ React4.createElement(SvgPause, { size: 18 }) : /* @__PURE__ */ React4.createElement(SvgPlay, { size: 18 })
+    ), /* @__PURE__ */ React4.createElement("button", { type: "button", disabled: !isOnline, className: "sh-remote-icon-btn", title: t("remote.next"), "aria-label": t("remote.next"), onClick: () => void runRemoteCommand("NEXT") }, /* @__PURE__ */ React4.createElement(SvgNext, { size: 18 }))), /* @__PURE__ */ React4.createElement("div", { className: "sh-remote-vol-row", style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
+        disabled: !isOnline,
+        "aria-pressed": isMuted,
         className: "sh-remote-icon-btn",
         title: isMuted ? t("remote.unmute") : t("remote.mute"),
         "aria-label": isMuted ? t("remote.unmute") : t("remote.mute"),
-        onClick: () => {
-          setIsMuted(!isMuted);
-          executeService("media_player", "volume_mute", { entity_id: volumeDevice.id, is_volume_muted: !isMuted });
-        }
+        onClick: () => void handleMuteToggle()
       },
       isMuted ? /* @__PURE__ */ React4.createElement(SvgMuteStrikethrough, { size: 18 }) : /* @__PURE__ */ React4.createElement(SvgMute, { size: 18 })
     ), /* @__PURE__ */ React4.createElement("div", { className: "sh-volume-control" }, /* @__PURE__ */ React4.createElement(
@@ -2602,10 +3051,12 @@ function DeviceControlCardContent({
     ), /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
+        disabled: !isOnline,
         className: "sh-remote-icon-btn",
         title: t("remote.volDown"),
         "aria-label": t("remote.volDown"),
-        onClick: () => handleVolumeChange("down")
+        onClick: () => void handleVolumeChange("down")
       },
       /* @__PURE__ */ React4.createElement(SvgVolDown, { size: 18 })
     )), /* @__PURE__ */ React4.createElement("div", { className: "sh-volume-control" }, /* @__PURE__ */ React4.createElement(
@@ -2619,19 +3070,50 @@ function DeviceControlCardContent({
     ), /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
+        disabled: !isOnline,
         className: "sh-remote-icon-btn",
         title: t("remote.volUp"),
         "aria-label": t("remote.volUp"),
-        onClick: () => handleVolumeChange("up")
+        onClick: () => void handleVolumeChange("up")
       },
       /* @__PURE__ */ React4.createElement(SvgVolUp, { size: 18 })
     )))));
   }
   if (device.domain === "light") {
+    const brightnessSliderKeyDown = (e) => {
+      if (!isOnline) return;
+      let next = brightness;
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") next = Math.min(100, brightness + 5);
+      else if (e.key === "ArrowDown" || e.key === "ArrowLeft") next = Math.max(0, brightness - 5);
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = 100;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleBrightnessChange(next);
+      brightnessThrottle.flush();
+    };
+    const tempSliderKeyDown = (e) => {
+      if (!isOnline) return;
+      let next = tempPct;
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") next = Math.min(100, tempPct + 5);
+      else if (e.key === "ArrowDown" || e.key === "ArrowLeft") next = Math.max(0, tempPct - 5);
+      else if (e.key === "Home") next = 0;
+      else if (e.key === "End") next = 100;
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      handleTempSliderChange(next);
+      tempThrottle.flush();
+    };
     return /* @__PURE__ */ React4.createElement("div", { className: "sh-modal-detail", style: isOverlay ? { WebkitAppRegion: "drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
         className: "sh-modal-close-btn",
+        title: t("actions.close"),
+        "aria-label": t("actions.close"),
         onClick: (e) => {
           e.stopPropagation();
           if (onClose) onClose();
@@ -2639,20 +3121,31 @@ function DeviceControlCardContent({
         style: { WebkitAppRegion: "no-drag", pointerEvents: "auto", cursor: "pointer" }
       },
       "\u2715"
-    ), /* @__PURE__ */ React4.createElement("div", { style: { textAlign: "center", marginBottom: "16px" } }, /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "12px", textTransform: "uppercase", color: "#38bdf8", fontWeight: 700, letterSpacing: "0.5px" } }, device.room || t("device.noRoom")), /* @__PURE__ */ React4.createElement("h2", { style: { fontSize: "20px", fontWeight: 800, color: "#fff", margin: "4px 0 0" } }, device.name)), /* @__PURE__ */ React4.createElement("div", { className: "sh-light-readout" }, isOn ? `${brightness}%` : t("state.off")), /* @__PURE__ */ React4.createElement("div", { className: "sh-light-subreadout" }, isOn ? t("light.on") : t("light.off")), activeTab === "brightness" && /* @__PURE__ */ React4.createElement(
+    ), banners, /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-head" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-room" }, device.room || t("device.noRoom")), /* @__PURE__ */ React4.createElement("h2", { className: "sh-detail-title" }, device.name)), /* @__PURE__ */ React4.createElement("div", { className: "sh-light-readout" }, isOn ? `${brightness}%` : t("state.off")), /* @__PURE__ */ React4.createElement("div", { className: "sh-light-subreadout" }, isOn ? t("light.on") : t("light.off")), activeTab === "brightness" && /* @__PURE__ */ React4.createElement(
       "div",
       {
-        className: "sh-pill-slider-container",
+        className: `sh-pill-slider-container${!isOnline ? " is-disabled" : ""}`,
         style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0,
+        role: "slider",
+        tabIndex: isOnline ? 0 : -1,
+        "aria-label": t("control.brightness"),
+        "aria-valuemin": 0,
+        "aria-valuemax": 100,
+        "aria-valuenow": brightness,
+        "aria-valuetext": `${brightness}%`,
+        "aria-disabled": !isOnline || void 0,
+        onKeyDown: brightnessSliderKeyDown,
         onPointerDown: (e) => {
+          if (!isOnline) return;
           startSliderDrag(e, brightnessDraggingRef);
           handleBrightnessChange(pctFromPointer(e));
         },
         onPointerMove: (e) => {
-          if (!brightnessDraggingRef.current) return;
+          if (!isOnline || !brightnessDraggingRef.current) return;
           handleBrightnessChange(pctFromPointer(e));
         },
         onPointerUp: (e) => {
+          if (!isOnline) return;
           handleBrightnessChange(pctFromPointer(e));
           endSliderDrag(e, brightnessDraggingRef, brightnessThrottle.flush);
         },
@@ -2661,37 +3154,58 @@ function DeviceControlCardContent({
       /* @__PURE__ */ React4.createElement(
         "div",
         {
-          className: "sh-pill-slider-fill",
-          style: {
-            height: `${brightness}%`,
-            background: isOn ? "linear-gradient(to top, #f59e0b, #fbbf24)" : "#334155"
-          }
+          className: `sh-pill-slider-fill ${isOn ? "sh-pill-slider-fill--brightness-on" : "sh-pill-slider-fill--brightness-off"}`,
+          style: { height: `${brightness}%` }
         },
         /* @__PURE__ */ React4.createElement("div", { className: "sh-pill-handle" })
       )
-    ), activeTab === "color" && /* @__PURE__ */ React4.createElement("div", { style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement(ColorWheelPicker, { selectedHex: selectedRgbHex, onChange: handleColorChange, onCommit: colorThrottle.flush }), /* @__PURE__ */ React4.createElement("div", { className: "sh-color-grid" }, COLOR_PRESETS.map((preset) => /* @__PURE__ */ React4.createElement(
+    ), activeTab === "color" && /* @__PURE__ */ React4.createElement("div", { style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
+      ColorWheelPicker,
+      {
+        selectedHex: selectedRgbHex,
+        onChange: handleColorChange,
+        onCommit: colorThrottle.flush,
+        disabled: !isOnline,
+        ariaLabel: t("control.color")
+      }
+    ), /* @__PURE__ */ React4.createElement("div", { className: "sh-color-grid" }, COLOR_PRESETS.map((preset) => /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
+        disabled: !isOnline,
         key: preset.key,
         className: "sh-color-circle",
         style: { background: preset.color },
         onClick: () => handleColorChange(preset.rgb, preset.color),
-        title: t(preset.key)
+        title: t(preset.key),
+        "aria-label": t(preset.key),
+        "aria-pressed": selectedRgbHex.toLowerCase() === preset.color.toLowerCase()
       }
     )))), activeTab === "temp" && /* @__PURE__ */ React4.createElement(
       "div",
       {
-        className: "sh-pill-slider-container",
+        className: `sh-pill-slider-container${!isOnline ? " is-disabled" : ""}`,
         style: isOverlay ? { WebkitAppRegion: "no-drag" } : void 0,
+        role: "slider",
+        tabIndex: isOnline ? 0 : -1,
+        "aria-label": t("control.temperature"),
+        "aria-valuemin": 0,
+        "aria-valuemax": 100,
+        "aria-valuenow": tempPct,
+        "aria-valuetext": `${tempPct}%`,
+        "aria-disabled": !isOnline || void 0,
+        onKeyDown: tempSliderKeyDown,
         onPointerDown: (e) => {
+          if (!isOnline) return;
           startSliderDrag(e, tempDraggingRef);
           handleTempSliderChange(pctFromPointer(e));
         },
         onPointerMove: (e) => {
-          if (!tempDraggingRef.current) return;
+          if (!isOnline || !tempDraggingRef.current) return;
           handleTempSliderChange(pctFromPointer(e));
         },
         onPointerUp: (e) => {
+          if (!isOnline) return;
           handleTempSliderChange(pctFromPointer(e));
           endSliderDrag(e, tempDraggingRef, tempThrottle.flush);
         },
@@ -2700,48 +3214,54 @@ function DeviceControlCardContent({
       /* @__PURE__ */ React4.createElement(
         "div",
         {
-          className: "sh-pill-slider-fill",
-          style: {
-            height: `${tempPct}%`,
-            background: "linear-gradient(to top, #ffffff 0%, #ffdfb8 40%, #ff8c00 100%)"
-          }
+          className: "sh-pill-slider-fill sh-pill-slider-fill--temp",
+          style: { height: `${tempPct}%` }
         },
         /* @__PURE__ */ React4.createElement("div", { className: "sh-pill-handle" })
       )
     ), /* @__PURE__ */ React4.createElement("div", { className: "sh-light-ctrl-bar", style: isOverlay ? { WebkitAppRegion: "no-drag", pointerEvents: "auto" } : void 0 }, /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
         className: `sh-light-ctrl-btn ${activeTab === "brightness" ? "active" : ""}`,
         onClick: () => setActiveTab("brightness"),
+        "aria-label": t("control.brightness"),
+        "aria-pressed": activeTab === "brightness",
         style: { WebkitAppRegion: "no-drag", pointerEvents: "auto" }
       },
       /* @__PURE__ */ React4.createElement(SvgSun, { size: 20 })
     ), /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
         className: `sh-light-ctrl-btn ${activeTab === "color" ? "active" : ""}`,
         onClick: () => setActiveTab("color"),
+        "aria-label": t("control.color"),
+        "aria-pressed": activeTab === "color",
         style: { WebkitAppRegion: "no-drag", pointerEvents: "auto" }
       },
       /* @__PURE__ */ React4.createElement(SvgColorWheel, { size: 22 })
     ), /* @__PURE__ */ React4.createElement(
       "button",
       {
+        type: "button",
         className: `sh-light-ctrl-btn ${activeTab === "temp" ? "active" : ""}`,
         onClick: () => setActiveTab("temp"),
+        "aria-label": t("control.temperature"),
+        "aria-pressed": activeTab === "temp",
         style: { WebkitAppRegion: "no-drag", pointerEvents: "auto" }
       },
       /* @__PURE__ */ React4.createElement(SvgTemp, { size: 22 })
     ), /* @__PURE__ */ React4.createElement(
       "button",
       {
-        className: `sh-light-ctrl-btn ${isOn ? "active" : ""}`,
-        onClick: handleToggle,
-        style: {
-          WebkitAppRegion: "no-drag",
-          pointerEvents: "auto",
-          ...isOn ? { background: "#ef4444", color: "#fff" } : {}
-        }
+        type: "button",
+        disabled: !isOnline,
+        className: `sh-light-ctrl-btn sh-light-ctrl-btn--power ${isOn ? "active" : ""}`,
+        onClick: () => void handleToggle(),
+        "aria-label": isOn ? t("device.turnOff") : t("device.turnOn"),
+        "aria-pressed": isOn,
+        style: { WebkitAppRegion: "no-drag", pointerEvents: "auto" }
       },
       /* @__PURE__ */ React4.createElement(SvgPower, { size: 20 })
     )));
@@ -2749,7 +3269,10 @@ function DeviceControlCardContent({
   return /* @__PURE__ */ React4.createElement("div", { className: "sh-modal-detail", style: isOverlay ? { WebkitAppRegion: "drag" } : void 0 }, /* @__PURE__ */ React4.createElement(
     "button",
     {
+      type: "button",
       className: "sh-modal-close-btn",
+      title: t("actions.close"),
+      "aria-label": t("actions.close"),
       onClick: (e) => {
         e.stopPropagation();
         if (onClose) onClose();
@@ -2757,20 +3280,116 @@ function DeviceControlCardContent({
       style: { WebkitAppRegion: "no-drag", pointerEvents: "auto", cursor: "pointer" }
     },
     "\u2715"
-  ), /* @__PURE__ */ React4.createElement("div", { style: { textAlign: "center", marginBottom: "24px" } }, /* @__PURE__ */ React4.createElement("div", { className: "sh-icon", style: { width: "60px", height: "60px", borderRadius: "18px", margin: "0 auto 12px", fontSize: "28px" } }, currentDynamicIcon), /* @__PURE__ */ React4.createElement("h2", { style: { fontSize: "22px", fontWeight: 800, color: "#fff", margin: "0 0 4px" } }, device.name), /* @__PURE__ */ React4.createElement("p", { style: { fontSize: "13px", color: "#94a3b8", margin: 0 } }, device.room ? `${device.room} \u2022 ` : "", getDomainLabel(device.domain, t))), /* @__PURE__ */ React4.createElement("div", { style: { background: "rgba(0,0,0,0.3)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "20px", padding: "20px", marginBottom: "24px" } }, /* @__PURE__ */ React4.createElement("div", { style: { display: "flex", justify: "space-between", alignItems: "center", marginBottom: "12px" } }, /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "13px", color: "#94a3b8", fontWeight: 500 } }, t("device.status")), /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "13px", fontWeight: 700, color: isOn ? "#34d399" : "#f87171" } }, isOn ? t("device.statusOn") : t("device.statusOff"))), device.state?.temperature != null && /* @__PURE__ */ React4.createElement("div", { style: { display: "flex", justify: "space-between", alignItems: "center", marginBottom: "8px" } }, /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "13px", color: "#94a3b8" } }, t("control.temperature")), /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "14px", fontWeight: 700, color: "#38bdf8" } }, device.state.temperature, "\xB0C")), device.state?.humidity != null && /* @__PURE__ */ React4.createElement("div", { style: { display: "flex", justify: "space-between", alignItems: "center", marginBottom: "8px" } }, /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "13px", color: "#94a3b8" } }, t("device.humidity")), /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "14px", fontWeight: 700, color: "#38bdf8" } }, device.state.humidity, "%")), device.state?.value && /* @__PURE__ */ React4.createElement("div", { style: { display: "flex", justify: "space-between", alignItems: "center" } }, /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "13px", color: "#94a3b8" } }, t("device.value")), /* @__PURE__ */ React4.createElement("span", { style: { fontSize: "14px", fontWeight: 700, color: "#f8fafc" } }, device.state.value, " ", device.state.unit || ""))), CONTROLLABLE_DOMAINS.includes(device.domain) && /* @__PURE__ */ React4.createElement(
+  ), banners, /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-head" }, /* @__PURE__ */ React4.createElement("div", { className: "sh-icon sh-detail-icon" }, currentDynamicIcon), /* @__PURE__ */ React4.createElement("h2", { className: "sh-detail-title" }, device.name), /* @__PURE__ */ React4.createElement("p", { className: "sh-detail-sub" }, device.room ? `${device.room} \u2022 ` : "", getDomainLabel(device.domain, t))), /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-status-card" }, /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-status-row" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-label" }, t("device.status")), /* @__PURE__ */ React4.createElement("span", { className: `sh-detail-status-value ${isOn ? "is-on" : "is-off"}` }, isOn ? t("device.statusOn") : t("device.statusOff"))), device.state?.temperature != null && /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-status-row" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-label" }, t("control.temperature")), /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-value is-accent" }, device.state.temperature, "\xB0C")), device.state?.humidity != null && /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-status-row" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-label" }, t("device.humidity")), /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-value is-accent" }, device.state.humidity, "%")), device.state?.value && /* @__PURE__ */ React4.createElement("div", { className: "sh-detail-status-row" }, /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-label" }, t("device.value")), /* @__PURE__ */ React4.createElement("span", { className: "sh-detail-status-value" }, device.state.value, " ", device.state.unit || ""))), CONTROLLABLE_DOMAINS.includes(device.domain) && /* @__PURE__ */ React4.createElement(
     "button",
     {
-      className: "sh-btn-primary",
-      style: { width: "100%", justifyContent: "center", padding: "14px 20px", fontSize: "15px" },
-      onClick: handleToggle
+      type: "button",
+      className: "sh-btn-primary sh-detail-power-btn",
+      disabled: !isOnline,
+      "aria-pressed": isOn,
+      onClick: () => void handleToggle()
     },
-    /* @__PURE__ */ React4.createElement(SvgPower, { size: 18, color: "#ffffff" }),
+    /* @__PURE__ */ React4.createElement(SvgPower, { size: 18 }),
     isOn ? t("device.turnOff") : t("device.turnOn")
   ));
 }
 
-// src/styles.ts
+// src/components/ConnectionForm.tsx
 import React5 from "react";
+function ConnectionForm({
+  variant,
+  url,
+  token,
+  showToken,
+  error,
+  connecting,
+  onUrlChange,
+  onTokenChange,
+  onToggleShowToken,
+  onSubmit,
+  onCancel
+}) {
+  const { t } = useSmartHomeI18n();
+  if (variant === "modal") {
+    return /* @__PURE__ */ React5.createElement("form", { onSubmit, className: "sh-connect-form" }, /* @__PURE__ */ React5.createElement("label", { className: "sh-label", htmlFor: "sh-connect-url" }, t("connect.urlLabel")), /* @__PURE__ */ React5.createElement(
+      "input",
+      {
+        id: "sh-connect-url",
+        className: "sh-input",
+        type: "url",
+        required: true,
+        placeholder: "http://homeassistant.local:8123",
+        value: url,
+        onChange: (e) => onUrlChange(e.target.value)
+      }
+    ), /* @__PURE__ */ React5.createElement("label", { className: "sh-label", htmlFor: "sh-connect-token" }, t("connect.tokenLabel")), /* @__PURE__ */ React5.createElement("div", { className: "sh-password-field" }, /* @__PURE__ */ React5.createElement(
+      "input",
+      {
+        id: "sh-connect-token",
+        className: "sh-input sh-password-input",
+        type: showToken ? "text" : "password",
+        required: true,
+        placeholder: "eyJhbGciOiJIUzI1NiIs...",
+        value: token,
+        onChange: (e) => onTokenChange(e.target.value)
+      }
+    ), /* @__PURE__ */ React5.createElement(
+      "button",
+      {
+        type: "button",
+        className: "sh-password-toggle",
+        onClick: onToggleShowToken,
+        title: showToken ? t("connect.hideToken") : t("connect.showToken"),
+        "aria-label": showToken ? t("connect.hideToken") : t("connect.showToken")
+      },
+      showToken ? /* @__PURE__ */ React5.createElement(SvgEyeOff, { size: 16 }) : /* @__PURE__ */ React5.createElement(SvgEye, { size: 16 })
+    )), error && /* @__PURE__ */ React5.createElement("p", { className: "sh-error-text", role: "alert" }, error), /* @__PURE__ */ React5.createElement("div", { className: "sh-modal-actions" }, /* @__PURE__ */ React5.createElement("button", { type: "button", className: "sh-btn", onClick: onCancel }, t("connect.cancel")), /* @__PURE__ */ React5.createElement("button", { type: "submit", className: "sh-btn-primary", disabled: connecting }, connecting ? t("connect.connecting") : t("connect.connect"))));
+  }
+  return /* @__PURE__ */ React5.createElement("form", { onSubmit, className: "sh-auth-form" }, /* @__PURE__ */ React5.createElement("div", { className: "sh-auth-input-group" }, /* @__PURE__ */ React5.createElement("label", { className: "sh-auth-label", htmlFor: "sh-auth-url" }, /* @__PURE__ */ React5.createElement(SvgWifi, { size: 13, color: "currentColor" }), t("connect.urlLabelAlt")), /* @__PURE__ */ React5.createElement(
+    "input",
+    {
+      id: "sh-auth-url",
+      className: "sh-auth-input",
+      type: "url",
+      required: true,
+      placeholder: "http://homeassistant.local:8123",
+      value: url,
+      onChange: (e) => onUrlChange(e.target.value)
+    }
+  )), /* @__PURE__ */ React5.createElement("div", { className: "sh-auth-input-group" }, /* @__PURE__ */ React5.createElement("label", { className: "sh-auth-label", htmlFor: "sh-auth-token" }, /* @__PURE__ */ React5.createElement(SvgLock, { size: 13, color: "currentColor" }), t("connect.tokenLabel")), /* @__PURE__ */ React5.createElement("div", { className: "sh-password-field" }, /* @__PURE__ */ React5.createElement(
+    "input",
+    {
+      id: "sh-auth-token",
+      className: "sh-auth-input sh-password-input",
+      type: showToken ? "text" : "password",
+      required: true,
+      placeholder: "eyJhbGciOiJIUzI1NiIs...",
+      value: token,
+      onChange: (e) => onTokenChange(e.target.value)
+    }
+  ), /* @__PURE__ */ React5.createElement(
+    "button",
+    {
+      type: "button",
+      className: "sh-password-toggle",
+      onClick: onToggleShowToken,
+      title: showToken ? t("connect.hideToken") : t("connect.showToken"),
+      "aria-label": showToken ? t("connect.hideToken") : t("connect.showToken")
+    },
+    showToken ? /* @__PURE__ */ React5.createElement(SvgEyeOff, { size: 16 }) : /* @__PURE__ */ React5.createElement(SvgEye, { size: 16 })
+  ))), error && /* @__PURE__ */ React5.createElement("div", { className: "sh-error-box", role: "alert" }, /* @__PURE__ */ React5.createElement(SvgAlert, { size: 15, color: "currentColor" }), /* @__PURE__ */ React5.createElement("span", null, error)), /* @__PURE__ */ React5.createElement(
+    "button",
+    {
+      className: "sh-btn-primary sh-auth-submit",
+      type: "submit",
+      disabled: connecting
+    },
+    connecting ? /* @__PURE__ */ React5.createElement("span", null, t("connect.connecting")) : /* @__PURE__ */ React5.createElement(React5.Fragment, null, /* @__PURE__ */ React5.createElement(SvgPlus, { size: 15, color: "currentColor" }), /* @__PURE__ */ React5.createElement("span", null, t("connect.connectHA")))
+  ));
+}
+
+// src/styles.ts
+import React6 from "react";
 var SMART_HOME_CSS = `
   @keyframes shFadeIn {
     from { opacity: 0; transform: translateY(6px); }
@@ -2866,29 +3485,29 @@ var SMART_HOME_CSS = `
   }
 
   .sh-btn-primary {
-    background: #2563eb;
+    background: rgb(var(--accent, 139 92 246));
     border: none;
-    color: #ffffff; padding: 11px 20px; border-radius: 12px;
+    color: rgb(var(--text-on-accent, 255 255 255)); padding: 11px 20px; border-radius: 12px;
     font-size: 14px; font-weight: 600; cursor: pointer;
     display: flex; align-items: center; justify-content: center; gap: 8px; white-space: nowrap;
-    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.3);
+    box-shadow: 0 4px 14px rgb(var(--accent, 139 92 246) / 0.3);
     transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
   }
   .sh-btn-primary:hover {
-    background: #1d4ed8;
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.4);
+    background: rgb(var(--accent, 139 92 246) / 0.85);
+    box-shadow: 0 6px 18px rgb(var(--accent, 139 92 246) / 0.4);
     transform: translateY(-1px);
   }
 
   .sh-btn-danger {
-    background: rgba(239, 68, 68, 0.12);
-    border: 1px solid rgba(239, 68, 68, 0.25);
-    color: #ef4444;
+    background: rgb(var(--danger, 239 68 68) / 0.12);
+    border: 1px solid rgb(var(--danger, 239 68 68) / 0.25);
+    color: rgb(var(--danger, 239 68 68));
   }
   .sh-btn-danger:hover {
-    background: rgba(239, 68, 68, 0.2);
-    border-color: rgba(239, 68, 68, 0.35);
-    color: #dc2626;
+    background: rgb(var(--danger, 239 68 68) / 0.2);
+    border-color: rgb(var(--danger, 239 68 68) / 0.35);
+    color: rgb(var(--danger, 239 68 68) / 0.85);
   }
 
   .sh-badge {
@@ -2901,11 +3520,11 @@ var SMART_HOME_CSS = `
 
   .sh-dot {
     width: 8px; height: 8px; border-radius: 50%;
-    background: #10b981;
+    background: rgb(var(--success, 16 185 129));
     animation: shPulseDot 2s infinite ease-in-out;
   }
   .sh-dot.off {
-    background: #ef4444;
+    background: rgb(var(--danger, 239 68 68));
     animation: none;
   }
 
@@ -2994,8 +3613,8 @@ var SMART_HOME_CSS = `
     transition: border-color 0.2s, box-shadow 0.2s;
   }
   .sh-auth-input:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+    border-color: rgb(var(--accent, 139 92 246));
+    box-shadow: 0 0 0 3px rgb(var(--accent, 139 92 246) / 0.2);
   }
 
   /* Modals */
@@ -3020,7 +3639,7 @@ var SMART_HOME_CSS = `
     margin-top: 6px; box-sizing: border-box; outline: none;
     transition: border-color 0.15s;
   }
-  .sh-input:focus { border-color: #2563eb; }
+  .sh-input:focus { border-color: rgb(var(--accent, 139 92 246)); }
   .sh-label { display: block; font-size: 13px; font-weight: 600; color: rgb(var(--text-primary, 235 235 240)); margin-top: 16px; }
 
   /* Minimalist Filter Bar */
@@ -3149,7 +3768,7 @@ var SMART_HOME_CSS = `
   .sh-toggle--checked .sh-slider:before,
   input:checked + .sh-slider:before {
     transform: translateX(20px);
-    background: #ffffff;
+    background: rgb(var(--text-on-accent, 255 255 255));
   }
   .sh-toggle:hover .sh-slider {
     border-color: rgb(var(--accent, 139 92 246) / 0.6);
@@ -3159,7 +3778,7 @@ var SMART_HOME_CSS = `
   .sh-name { font-size: 14.5px; font-weight: 600; color: rgb(var(--text-primary, 235 235 240)); margin: 0 0 3px; letter-spacing: -0.2px; }
   .sh-sub { font-size: 12px; color: rgb(var(--text-muted, 160 165 175)); margin: 0; }
   .sh-bar { margin-top: 12px; height: 6px; border-radius: 9999px; background: rgb(var(--bg-input, 35 35 40)); overflow: hidden; cursor: pointer; }
-  .sh-fill { height: 100%; background: #2563eb; border-radius: 9999px; transition: width 0.15s, opacity 0.2s ease, background 0.2s ease; }
+  .sh-fill { height: 100%; background: rgb(var(--accent, 139 92 246)); border-radius: 9999px; transition: width 0.15s, opacity 0.2s ease, background 0.2s ease; }
   .sh-temp { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
   .sh-temp-btn {
     width: 28px; height: 28px; border-radius: 8px;
@@ -3186,11 +3805,11 @@ var SMART_HOME_CSS = `
     --sh-widget-line: rgb(var(--border, 55 55 65) / 0.4);
     --sh-widget-inset: rgb(var(--bg-input, 35 35 40) / 0.55);
     --sh-widget-icon-bg: rgb(var(--bg-input, 35 35 40));
-    --sh-widget-clock: #38bdf8;
-    --sh-widget-sun: #f59e0b;
-    --sh-widget-sunset: #f97316;
-    --sh-widget-weather: #38bdf8;
-    --sh-widget-online: #10b981;
+    --sh-widget-clock: rgb(var(--accent, 139 92 246));
+    --sh-widget-sun: rgb(var(--warning, 245 158 11));
+    --sh-widget-sunset: rgb(var(--warning, 245 158 11));
+    --sh-widget-weather: rgb(var(--accent, 139 92 246));
+    --sh-widget-online: rgb(var(--success, 16 185 129));
     background: var(--sh-widget-surface);
     border: 1px solid rgb(var(--border, 55 55 65) / 0.35) !important;
     border-radius: 20px;
@@ -3448,8 +4067,8 @@ var SMART_HOME_CSS = `
     transition: background 0.15s, color 0.15s, transform 0.15s;
   }
   .sh-modal-close-btn:hover {
-    background: rgba(239, 68, 68, 0.8) !important;
-    color: #ffffff !important;
+    background: rgb(var(--danger, 239 68 68) / 0.8) !important;
+    color: rgb(var(--text-on-accent, 255 255 255)) !important;
     transform: scale(1.08);
   }
   .sh-light-readout { font-size: 38px; font-weight: 800; color: rgb(var(--text-primary, 235 235 240)); text-align: center; margin-top: 8px; line-height: 1; letter-spacing: -1px; }
@@ -3485,7 +4104,7 @@ var SMART_HOME_CSS = `
   .sh-color-wheel {
     width: 200px; height: 200px; border-radius: 50%; margin: 4px auto 14px; position: relative;
     background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
-    mask-image: radial-gradient(circle, #fff 100%, transparent 100%);
+    mask-image: radial-gradient(circle, rgb(var(--text-on-accent, 255 255 255)) 100%, transparent 100%);
     cursor: crosshair; touch-action: none;
     -webkit-app-region: no-drag !important; pointer-events: auto !important;
   }
@@ -3495,7 +4114,7 @@ var SMART_HOME_CSS = `
     -webkit-app-region: no-drag !important;
   }
   .sh-color-wheel-handle {
-    position: absolute; width: 24px; height: 24px; border-radius: 50%; border: 2px solid #ffffff; transform: translate(-50%, -50%); pointer-events: none; z-index: 10; background: rgba(255,255,255,0.3);
+    position: absolute; width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgb(var(--text-on-accent, 255 255 255)); transform: translate(-50%, -50%); pointer-events: none; z-index: 10; background: rgba(255,255,255,0.3);
   }
   .sh-color-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; max-width: 250px; margin: 0 auto; justify-items: center; -webkit-app-region: no-drag !important; }
   .sh-color-circle { width: 46px; height: 46px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
@@ -3511,30 +4130,30 @@ var SMART_HOME_CSS = `
     -webkit-app-region: no-drag !important; pointer-events: auto !important;
   }
   .sh-dpad-btn { position: absolute; background: none; border: none; color: rgb(var(--text-primary, 235 235 240)); font-size: 14px; cursor: pointer; width: 50px; height: 50px; display: flex; align-items: center; justify-content: center; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), color 0.1s ease, filter 0.1s ease; border-radius: 50%; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
-  .sh-dpad-btn:hover { color: #2563eb; transform: scale(1.18); }
-  .sh-dpad-btn:active { color: #1d4ed8; transform: scale(0.88); filter: brightness(0.8); }
+  .sh-dpad-btn:hover { color: rgb(var(--accent, 139 92 246)); transform: scale(1.18); }
+  .sh-dpad-btn:active { color: rgb(var(--accent, 139 92 246) / 0.85); transform: scale(0.88); filter: brightness(0.8); }
   .sh-dpad-btn.up { top: 4px; }
   .sh-dpad-btn.down { bottom: 4px; }
   .sh-dpad-btn.left { left: 4px; }
   .sh-dpad-btn.right { right: 4px; }
   .sh-dpad-center { width: 70px; height: 70px; border-radius: 50%; background: rgb(var(--bg-card, 25 25 30)); border: 1px solid rgb(var(--border, 55 55 65) / 0.4); color: rgb(var(--text-primary, 235 235 240)); font-size: 14.5px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease, box-shadow 0.1s ease, filter 0.1s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
-  .sh-dpad-center:hover { background: #2563eb; color: #fff; transform: scale(1.05); }
-  .sh-dpad-center:active { transform: scale(0.90) translateY(2px); background: #1d4ed8; }
+  .sh-dpad-center:hover { background: rgb(var(--accent, 139 92 246)); color: rgb(var(--text-on-accent, 255 255 255)); transform: scale(1.05); }
+  .sh-dpad-center:active { transform: scale(0.90) translateY(2px); background: rgb(var(--accent, 139 92 246) / 0.85); }
 
   .sh-remote-actions-row { display: flex; justify-content: center; align-items: center; gap: 8px; margin-bottom: 18px; flex-wrap: nowrap; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
   .sh-remote-action-btn { width: 42px; height: 42px; border-radius: 50%; background: rgb(var(--bg-input, 35 35 40)); border: 1px solid rgb(var(--border, 55 55 65) / 0.4); color: rgb(var(--text-primary, 235 235 240)); cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease, box-shadow 0.1s ease, filter 0.1s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
   .sh-remote-action-btn:hover { transform: scale(1.08); background: rgb(var(--bg-card, 25 25 30)); }
-  .sh-remote-action-btn:hover, .sh-remote-action-btn.active { background: #2563eb; color: #fff; }
+  .sh-remote-action-btn:hover, .sh-remote-action-btn.active { background: rgb(var(--accent, 139 92 246)); color: rgb(var(--text-on-accent, 255 255 255)); }
   .sh-remote-action-btn:active { transform: scale(0.88) translateY(2px); }
-  .sh-remote-action-btn.youtube-pill { width: auto; height: 42px; padding: 0 10px; border-radius: 10px; background: #ffffff; border: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.1s ease, filter 0.1s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
+  .sh-remote-action-btn.youtube-pill { width: auto; height: 42px; padding: 0 10px; border-radius: 10px; background: rgb(var(--text-on-accent, 255 255 255)); border: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.1s ease, filter 0.1s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
   .sh-remote-action-btn.youtube-pill:hover { transform: scale(1.06); }
-  .sh-remote-action-btn.power { background: #ef4444 !important; color: #ffffff !important; border: none !important; }
-  .sh-remote-action-btn.power:hover { transform: scale(1.08); background: #dc2626 !important; }
+  .sh-remote-action-btn.power { background: rgb(var(--danger, 239 68 68)) !important; color: rgb(var(--text-on-accent, 255 255 255)) !important; border: none !important; }
+  .sh-remote-action-btn.power:hover { transform: scale(1.08); background: rgb(var(--danger, 239 68 68) / 0.85) !important; }
 
   .sh-input-selector-popover { background: rgb(var(--bg-card, 25 25 30)); border: 1px solid rgb(var(--border, 55 55 65) / 0.4) !important; border-radius: 16px; padding: 12px; margin: 0 auto 18px; max-width: 310px; box-shadow: 0 10px 24px rgba(0,0,0,0.25); animation: shFadeIn 0.2s ease-out; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
   .sh-input-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; -webkit-app-region: no-drag !important; }
   .sh-input-chip { background: rgb(var(--bg-input, 35 35 40)); border: 1px solid rgb(var(--border, 55 55 65) / 0.4); border-radius: 10px; padding: 10px 8px; color: rgb(var(--text-primary, 235 235 240)); font-size: 12px; font-weight: 600; cursor: pointer; display: flex; align-items: center; gap: 6px; justify-content: center; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
-  .sh-input-chip:hover { background: #2563eb; color: #fff; transform: scale(1.03); }
+  .sh-input-chip:hover { background: rgb(var(--accent, 139 92 246)); color: rgb(var(--text-on-accent, 255 255 255)); transform: scale(1.03); }
 
   .sh-remote-media-row, .sh-remote-vol-row { display: flex; justify-content: center; gap: 10px; margin-bottom: 10px; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
   .sh-volume-control { position: relative; display: flex; align-items: center; justify-content: center; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
@@ -3551,9 +4170,9 @@ var SMART_HOME_CSS = `
     opacity: 1; visibility: visible; transform: translate(-50%, 0) scale(1);
   }
   .sh-remote-icon-btn { width: 42px; height: 42px; border-radius: 50%; background: rgb(var(--bg-input, 35 35 40)); border: 1px solid rgb(var(--border, 55 55 65) / 0.4); color: rgb(var(--text-primary, 235 235 240)); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: transform 0.1s cubic-bezier(0.4, 0, 0.2, 1), background 0.15s ease; user-select: none; -webkit-app-region: no-drag !important; pointer-events: auto !important; }
-  .sh-remote-icon-btn:hover { background: rgb(var(--bg-card, 25 25 30)); color: #fff; transform: scale(1.08); }
-  .sh-remote-icon-btn.main { background: #2563eb; color: #fff; border: none; }
-  .sh-remote-icon-btn.main:hover { background: #1d4ed8; }
+  .sh-remote-icon-btn:hover { background: rgb(var(--bg-card, 25 25 30)); color: rgb(var(--text-on-accent, 255 255 255)); transform: scale(1.08); }
+  .sh-remote-icon-btn.main { background: rgb(var(--accent, 139 92 246)); color: rgb(var(--text-on-accent, 255 255 255)); border: none; }
+  .sh-remote-icon-btn.main:hover { background: rgb(var(--accent, 139 92 246) / 0.85); }
 
   /* Offline: keep the current tab visible; the header badge shows the state
      and the stale grid is dimmed and locked until the connection returns. */
@@ -3568,18 +4187,347 @@ var SMART_HOME_CSS = `
   }
 
   .sh-badge-offline {
-    background: rgba(239, 68, 68, 0.12) !important;
-    color: #ef4444 !important;
-    border: 1px solid rgba(239, 68, 68, 0.25) !important;
+    background: rgb(var(--danger, 239 68 68) / 0.12) !important;
+    color: rgb(var(--danger, 239 68 68)) !important;
+    border: 1px solid rgb(var(--danger, 239 68 68) / 0.25) !important;
   }
   .sh-badge-offline .sh-dot {
-    background: #ef4444 !important;
+    background: rgb(var(--danger, 239 68 68)) !important;
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.6) !important;
     animation: shPulseDotOffline 1.6s infinite ease-in-out !important;
   }
+  .sh-modal-title {
+    font-size: 20px;
+    font-weight: 700;
+    margin: 0 0 8px;
+    color: rgb(var(--text-primary, 235 235 240));
+  }
+  .sh-modal-desc {
+    font-size: 13px;
+    color: rgb(var(--text-muted, 160 165 175));
+    margin: 0 0 20px;
+    line-height: 1.5;
+  }
+  .sh-muted-text {
+    color: rgb(var(--text-muted, 160 165 175));
+  }
+  .sh-auth-loading-text {
+    color: inherit;
+    opacity: 0.7;
+  }
+  .sh-auth-icon--image {
+    overflow: hidden;
+    padding: 6px;
+  }
+  .sh-auth-icon-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+  .sh-password-field {
+    position: relative;
+    width: 100%;
+  }
+  .sh-password-input {
+    padding-right: 40px !important;
+  }
+  .sh-password-toggle {
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    transform: translateY(-50%);
+    background: none;
+    border: none;
+    color: rgb(var(--accent, 139 92 246));
+    cursor: pointer;
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .sh-password-toggle:focus-visible {
+    outline: 2px solid rgb(var(--accent, 139 92 246));
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  .sh-error-text {
+    color: rgb(var(--danger, 239 68 68));
+    font-size: 13px;
+    margin-top: 12px;
+  }
+  .sh-error-box {
+    background: rgb(var(--danger, 239 68 68) / 0.15);
+    border: 1px solid rgb(var(--danger, 239 68 68) / 0.3);
+    border-radius: 10px;
+    padding: 8px 12px;
+    color: rgb(var(--danger, 239 68 68));
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sh-modal-actions {
+    display: flex;
+    gap: 12px;
+    margin-top: 24px;
+    justify-content: flex-end;
+  }
+  .sh-auth-submit {
+    width: 100%;
+    padding: 12px 18px;
+    font-size: 13.5px;
+    margin-top: 4px;
+  }
+  .sh-content-inner.is-stale {
+    filter: saturate(0.8);
+  }
+  .sh-card:focus-visible,
+  .sh-bar:focus-visible,
+  .sh-pill-slider-container:focus-visible,
+  .sh-color-wheel:focus-visible {
+    outline: 2px solid rgb(var(--accent, 139 92 246));
+    outline-offset: 2px;
+  }
+  .sh-card-error {
+    margin: 6px 0 0;
+    font-size: 11px;
+    font-weight: 600;
+    color: rgb(var(--danger, 239 68 68));
+  }
+  .sh-bar-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: rgb(var(--text-muted, 160 165 175));
+    font-weight: 600;
+    margin-top: 10px;
+  }
+  .sh-bar-label.is-on {
+    color: rgb(var(--accent, 139 92 246));
+  }
+  .sh-fill--off {
+    background: rgb(var(--text-muted, 160 165 175));
+    opacity: 0.35;
+  }
+  .sh-temp-value {
+    font-size: 17px;
+    font-weight: 700;
+    color: rgb(var(--accent, 139 92 246));
+  }
+  .sh-temp-current {
+    font-size: 12px;
+    color: rgb(var(--text-muted, 160 165 175));
+  }
+  .sh-sensor-value-wrap {
+    margin-top: 8px;
+  }
+  .sh-sensor-value {
+    font-size: 15px;
+    color: rgb(var(--accent, 139 92 246));
+    font-weight: 700;
+    margin: 0;
+  }
+  .sh-sensor-secondary {
+    font-size: 11px;
+    color: rgb(var(--text-muted, 160 165 175));
+    margin: 2px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sh-cover-state {
+    font-size: 12px;
+    color: rgb(var(--text-muted, 160 165 175));
+    margin-top: 8px;
+  }
+  .sh-lock-state {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sh-lock-state.is-locked {
+    color: rgb(var(--success, 16 185 129));
+  }
+  .sh-lock-state.is-unlocked {
+    color: rgb(var(--danger, 239 68 68));
+  }
+  .sh-media-title {
+    font-size: 12px;
+    color: rgb(var(--accent, 139 92 246));
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sh-binary-state {
+    font-size: 13px;
+    font-weight: 600;
+    margin-top: 8px;
+  }
+  .sh-binary-state.is-on {
+    color: rgb(var(--danger, 239 68 68));
+  }
+  .sh-binary-state.is-off {
+    color: rgb(var(--text-muted, 160 165 175));
+  }
+  .sh-empty-title {
+    font-size: 17px;
+    font-weight: 600;
+    margin: 0 0 6px;
+  }
+  .sh-empty-desc {
+    font-size: 13.5px;
+    opacity: 0.7;
+    max-width: 420px;
+    margin: 0 auto;
+    line-height: 1.5;
+  }
+  .sh-detail-head {
+    text-align: center;
+    margin-bottom: 20px;
+  }
+  .sh-detail-room {
+    font-size: 12px;
+    text-transform: uppercase;
+    color: rgb(var(--accent, 139 92 246));
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+  .sh-detail-title {
+    font-size: 20px;
+    font-weight: 800;
+    color: rgb(var(--text-primary, 235 235 240));
+    margin: 4px 0 0;
+  }
+  .sh-detail-sub {
+    font-size: 13px;
+    color: rgb(var(--text-muted, 160 165 175));
+    margin: 4px 0 0;
+  }
+  .sh-detail-icon {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+    margin: 0 auto 12px;
+    font-size: 28px;
+  }
+  .sh-detail-status-card {
+    background: rgb(var(--bg-input, 35 35 40) / 0.7);
+    border: 1px solid rgb(var(--border, 55 55 65) / 0.4);
+    border-radius: 20px;
+    padding: 20px;
+    margin-bottom: 24px;
+  }
+  .sh-detail-status-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .sh-detail-status-row:last-child {
+    margin-bottom: 0;
+  }
+  .sh-detail-status-label {
+    font-size: 13px;
+    color: rgb(var(--text-muted, 160 165 175));
+  }
+  .sh-detail-status-value {
+    font-size: 14px;
+    font-weight: 700;
+    color: rgb(var(--text-primary, 235 235 240));
+  }
+  .sh-detail-status-value.is-on {
+    color: rgb(var(--success, 16 185 129));
+  }
+  .sh-detail-status-value.is-off {
+    color: rgb(var(--danger, 239 68 68));
+  }
+  .sh-detail-status-value.is-accent {
+    color: rgb(var(--accent, 139 92 246));
+  }
+  .sh-detail-power-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 14px 20px;
+    font-size: 15px;
+  }
+  .sh-inline-status,
+  .sh-inline-error {
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 10px;
+    text-align: center;
+  }
+  .sh-inline-status {
+    background: rgb(var(--warning, 245 158 11) / 0.15);
+    border: 1px solid rgb(var(--warning, 245 158 11) / 0.3);
+    color: rgb(var(--warning, 245 158 11));
+  }
+  .sh-inline-error {
+    background: rgb(var(--danger, 239 68 68) / 0.15);
+    border: 1px solid rgb(var(--danger, 239 68 68) / 0.3);
+    color: rgb(var(--danger, 239 68 68));
+  }
+  .sh-pill-slider-container.is-disabled,
+  .sh-color-wheel.is-disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .sh-pill-slider-fill--brightness-on {
+    background: linear-gradient(to top, rgb(var(--warning, 245 158 11)), rgb(var(--warning, 245 158 11) / 0.7));
+  }
+  .sh-pill-slider-fill--brightness-off {
+    background: rgb(var(--bg-input, 35 35 40));
+  }
+  .sh-pill-slider-fill--temp {
+    background: linear-gradient(to top, rgb(var(--text-on-accent, 255 255 255)) 0%, rgb(var(--warning, 245 158 11) / 0.5) 40%, rgb(var(--warning, 245 158 11)) 100%);
+  }
+  .sh-light-ctrl-btn--power.active {
+    background: rgb(var(--danger, 239 68 68));
+    color: rgb(var(--text-on-accent, 255 255 255));
+  }
+  .sh-remote-action-btn:disabled,
+  .sh-remote-icon-btn:disabled,
+  .sh-dpad-btn:disabled,
+  .sh-dpad-center:disabled,
+  .sh-input-chip:disabled,
+  .sh-light-ctrl-btn:disabled,
+  .sh-color-circle:disabled,
+  .sh-btn-primary:disabled,
+  .sh-temp-btn:disabled,
+  .sh-toggle:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    transform: none;
+  }
+  .sh-badge-stale {
+    background: rgb(var(--warning, 245 158 11) / 0.12) !important;
+    color: rgb(var(--warning, 245 158 11)) !important;
+    border: 1px solid rgb(var(--warning, 245 158 11) / 0.3) !important;
+  }
+  .sh-badge-stale .sh-dot {
+    background: rgb(var(--warning, 245 158 11)) !important;
+    animation: none !important;
+  }
+  .sh-panel-empty {
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+  .sh-panel-empty-text {
+    font-size: 14px;
+    color: rgb(var(--text-muted, 160 165 175));
+    margin: 20px 0 0;
+  }
+
 `;
 function SmartHomeStyles() {
-  return React5.createElement("style", null, SMART_HOME_CSS);
+  return React6.createElement("style", null, SMART_HOME_CSS);
 }
 
 // src/page.tsx
@@ -3589,18 +4537,18 @@ async function sendCommand(toolName, args = {}) {
   return res;
 }
 var api = {
-  connectToHomeAssistant: (url, token, name) => sendCommand("connectToHomeAssistant", { url, token, name }),
-  getDevices: (connectionId) => sendCommand("getDevices", { connectionId }).then((r) => Array.isArray(r) ? r : r?.devices || []),
-  syncDevices: (connectionId) => sendCommand("syncDevices", { connectionId }).then((r) => Array.isArray(r) ? r : r?.devices || []),
-  turnOnDevice: (deviceId, providerType, params) => sendCommand("turnOnDevice", { deviceId, providerType, params }),
-  turnOffDevice: (deviceId, providerType, params) => sendCommand("turnOffDevice", { deviceId, providerType, params }),
-  setClimate: (deviceId, temperature, hvacMode, providerType) => sendCommand("setClimate", { deviceId, temperature, hvacMode, providerType }),
-  callService: (domain, service, data, providerType) => sendCommand("callService", { domain, service, data, providerType: providerType || "homeassistant" }),
-  listConnections: () => sendCommand("listConnections").then((r) => Array.isArray(r) ? r : r?.connections || []),
-  disconnectAll: () => sendCommand("disconnectAll"),
-  removeConnection: (connectionId) => sendCommand("removeConnection", { connectionId }),
-  getStatus: () => sendCommand("getStatus"),
-  getLastConnection: () => sendCommand("getLastConnection")
+  connectToHomeAssistant: (url, token, name) => sendCommand("connect_to_home_assistant", { url, token, name }),
+  getDevices: (connectionId) => sendCommand("get_devices", { connectionId }).then((r) => Array.isArray(r) ? r : r?.devices || []),
+  syncDevices: (connectionId) => sendCommand("sync_devices", { connectionId }).then((r) => Array.isArray(r) ? r : r?.devices || []),
+  turnOnDevice: (deviceId, providerType, params) => sendCommand("turn_on_device", { deviceId, providerType, params }),
+  turnOffDevice: (deviceId, providerType, params) => sendCommand("turn_off_device", { deviceId, providerType, params }),
+  setClimate: (deviceId, temperature, hvacMode, providerType) => sendCommand("set_climate", { deviceId, temperature, hvacMode, providerType }),
+  callService: (domain, service, data, providerType) => sendCommand("call_service", { domain, service, data, providerType: providerType || "homeassistant" }),
+  listConnections: () => sendCommand("list_connections").then((r) => Array.isArray(r) ? r : r?.connections || []),
+  disconnectAll: () => sendCommand("disconnect_all"),
+  removeConnection: (connectionId) => sendCommand("remove_connection", { connectionId }),
+  getStatus: () => sendCommand("get_status"),
+  getLastConnection: () => sendCommand("get_last_connection")
 };
 function deduplicateDevicesByName(rawDevices) {
   const DOMAIN_GROUP = {
@@ -3646,7 +4594,8 @@ function formatEntityValue(value, unit, deviceClass) {
         const dateStr = d.toLocaleDateString([], { day: "2-digit", month: "2-digit" });
         return { primary: timeStr, secondary: dateStr };
       }
-    } catch {
+    } catch (err) {
+      console.warn("[SmartHome] entity_value_parse_failed", err);
     }
   }
   if (str === "on" || str === "home" || str === "open") return { primary: "device.active" };
@@ -3679,14 +4628,43 @@ function openDeviceOverlay(device, allDevices) {
       openOverlay(overlayPayload);
       return true;
     } catch (err) {
-      console.warn("[SmartHome] Erro ao abrir overlay do dispositivo:", err);
+      console.warn("[SmartHome] overlay_open_failed", err);
     }
   }
   return false;
 }
-function DeviceControlModal({ device, allDevices, onClose, onToggle }) {
-  const isMediaOrRemote = device.domain === "media_player" || device.domain === "remote";
-  return /* @__PURE__ */ React6.createElement(
+function DeviceControlModal({
+  device,
+  allDevices,
+  onClose,
+  onToggle,
+  isOnline
+}) {
+  const modalRef = useRef4(null);
+  const onCloseRef = useRef4(onClose);
+  onCloseRef.current = onClose;
+  useEffect4(() => {
+    const previouslyFocused = document.activeElement;
+    const node = modalRef.current;
+    const focusable = node?.querySelector(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    focusable?.focus();
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+  return /* @__PURE__ */ React7.createElement(
     "div",
     {
       className: "sh-modal-overlay",
@@ -3696,20 +4674,26 @@ function DeviceControlModal({ device, allDevices, onClose, onToggle }) {
         }
       }
     },
-    /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React7.createElement(
       "div",
       {
+        ref: modalRef,
+        className: "sh-modal-dialog",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": device.name,
         onClick: (e) => e.stopPropagation(),
         onMouseDown: (e) => e.stopPropagation(),
         style: { width: "100%", maxWidth: "340px", display: "flex", justifyContent: "center", pointerEvents: "auto" }
       },
-      /* @__PURE__ */ React6.createElement(
+      /* @__PURE__ */ React7.createElement(
         DeviceControlCardContent,
         {
           device,
           allDevices,
           onClose,
           onToggle,
+          isOnline,
           callServiceApi: async (domain, service, serviceData, providerType) => {
             const winApi = window.api || window.momaiAPI;
             if (typeof winApi?.callService === "function") {
@@ -3726,8 +4710,8 @@ function DeviceControlModal({ device, allDevices, onClose, onToggle }) {
 }
 function LiveClockWidget({ activeDevicesCount, totalDevicesCount }) {
   const { t, locale } = useSmartHomeI18n();
-  const [now, setNow] = useState4(() => /* @__PURE__ */ new Date());
-  useEffect3(() => {
+  const [now, setNow] = useState5(() => /* @__PURE__ */ new Date());
+  useEffect4(() => {
     const timer = setInterval(() => setNow(/* @__PURE__ */ new Date()), 1e3);
     return () => clearInterval(timer);
   }, []);
@@ -3738,7 +4722,7 @@ function LiveClockWidget({ activeDevicesCount, totalDevicesCount }) {
     month: "long"
   });
   const dateStr = formattedDate.charAt(0).toUpperCase() + formattedDate.slice(1);
-  return /* @__PURE__ */ React6.createElement("div", { className: "sh-clock-card sh-metric-card" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-widget-icon sh-widget-icon--clock" }, /* @__PURE__ */ React6.createElement(SvgClock, { size: 18 })), /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React6.createElement("h3", null, t("clock.title")), /* @__PURE__ */ React6.createElement("p", null, dateStr)))), /* @__PURE__ */ React6.createElement("div", { className: "sh-clock-main" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-clock-time" }, timeStr || "--:--")), /* @__PURE__ */ React6.createElement("div", { className: `sh-clock-foot ${activeDevicesCount > 0 ? "is-on" : ""}` }, /* @__PURE__ */ React6.createElement("span", { className: "sh-status-dot" }), /* @__PURE__ */ React6.createElement("span", null, t("clock.devicesOn", { active: activeDevicesCount, total: totalDevicesCount }))));
+  return /* @__PURE__ */ React7.createElement("div", { className: "sh-clock-card sh-metric-card" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-widget-icon sh-widget-icon--clock" }, /* @__PURE__ */ React7.createElement(SvgClock, { size: 18 })), /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React7.createElement("h3", null, t("clock.title")), /* @__PURE__ */ React7.createElement("p", null, dateStr)))), /* @__PURE__ */ React7.createElement("div", { className: "sh-clock-main" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-clock-time" }, timeStr || "--:--")), /* @__PURE__ */ React7.createElement("div", { className: `sh-clock-foot ${activeDevicesCount > 0 ? "is-on" : ""}` }, /* @__PURE__ */ React7.createElement("span", { className: "sh-status-dot" }), /* @__PURE__ */ React7.createElement("span", null, t("clock.devicesOn", { active: activeDevicesCount, total: totalDevicesCount }))));
 }
 var SUN_ARC = { cx: 100, cy: 54, rx: 88, ry: 42, startX: 12, endX: 188 };
 function getSunProgress(device, isAboveHorizon) {
@@ -3779,7 +4763,7 @@ function SunWidget({ device }) {
   const nextRising = formatTime(device.attributes.next_rising);
   const nextSetting = formatTime(device.attributes.next_setting);
   const arcPath = `M ${SUN_ARC.startX} ${SUN_ARC.cy} A ${SUN_ARC.rx} ${SUN_ARC.ry} 0 0 1 ${SUN_ARC.endX} ${SUN_ARC.cy}`;
-  return /* @__PURE__ */ React6.createElement("div", { className: "sh-sun-widget sh-metric-card" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-widget-icon sh-widget-icon--sun" }, isAbove ? /* @__PURE__ */ React6.createElement(SvgSun, { size: 18 }) : /* @__PURE__ */ React6.createElement(SvgMoon, { size: 18 })), /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React6.createElement("h3", null, t("domains.sun")), /* @__PURE__ */ React6.createElement("p", null, isAbove ? t("sun.above") : t("sun.below")))), elevation != null && /* @__PURE__ */ React6.createElement("span", { className: "sh-widget-badge" }, elevation, "\xB0")), /* @__PURE__ */ React6.createElement("div", { className: "sh-sun-body" }, /* @__PURE__ */ React6.createElement(
+  return /* @__PURE__ */ React7.createElement("div", { className: "sh-sun-widget sh-metric-card" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-widget-icon sh-widget-icon--sun" }, isAbove ? /* @__PURE__ */ React7.createElement(SvgSun, { size: 18 }) : /* @__PURE__ */ React7.createElement(SvgMoon, { size: 18 })), /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React7.createElement("h3", null, t("domains.sun")), /* @__PURE__ */ React7.createElement("p", null, isAbove ? t("sun.above") : t("sun.below")))), elevation != null && /* @__PURE__ */ React7.createElement("span", { className: "sh-widget-badge" }, elevation, "\xB0")), /* @__PURE__ */ React7.createElement("div", { className: "sh-sun-body" }, /* @__PURE__ */ React7.createElement(
     "svg",
     {
       className: "sh-sun-arc-svg",
@@ -3787,9 +4771,9 @@ function SunWidget({ device }) {
       role: "img",
       "aria-label": `${t("domains.sun")}: ${isAbove ? t("sun.above") : t("sun.below")}`
     },
-    /* @__PURE__ */ React6.createElement("defs", null, /* @__PURE__ */ React6.createElement("linearGradient", { id: "sh-sun-progress-gradient", x1: "0", y1: "0", x2: "1", y2: "0" }, /* @__PURE__ */ React6.createElement("stop", { offset: "0%", stopColor: "#fbbf24" }), /* @__PURE__ */ React6.createElement("stop", { offset: "100%", stopColor: "#f97316" }))),
-    /* @__PURE__ */ React6.createElement("path", { className: "sh-sun-track", d: arcPath }),
-    isAbove && /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React7.createElement("defs", null, /* @__PURE__ */ React7.createElement("linearGradient", { id: "sh-sun-progress-gradient", x1: "0", y1: "0", x2: "1", y2: "0" }, /* @__PURE__ */ React7.createElement("stop", { offset: "0%", stopColor: "var(--sh-widget-sun)" }), /* @__PURE__ */ React7.createElement("stop", { offset: "100%", stopColor: "var(--sh-widget-sunset)" }))),
+    /* @__PURE__ */ React7.createElement("path", { className: "sh-sun-track", d: arcPath }),
+    isAbove && /* @__PURE__ */ React7.createElement(
       "path",
       {
         className: "sh-sun-progress",
@@ -3800,7 +4784,7 @@ function SunWidget({ device }) {
         stroke: "url(#sh-sun-progress-gradient)"
       }
     ),
-    /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React7.createElement(
       "line",
       {
         className: "sh-sun-horizon",
@@ -3810,8 +4794,8 @@ function SunWidget({ device }) {
         y2: SUN_ARC.cy
       }
     ),
-    isAbove ? /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement("circle", { className: "sh-sun-halo", cx: sunPoint.x, cy: sunPoint.y, r: "11" }), /* @__PURE__ */ React6.createElement("circle", { className: "sh-sun-dot", cx: sunPoint.x, cy: sunPoint.y, r: "5.5" })) : /* @__PURE__ */ React6.createElement("g", { className: "sh-sun-moon" }, /* @__PURE__ */ React6.createElement("circle", { cx: "100", cy: "63", r: "5.5" }), /* @__PURE__ */ React6.createElement("circle", { className: "sh-sun-moon-cut", cx: "102.8", cy: "61", r: "5.5" }))
-  )), /* @__PURE__ */ React6.createElement("div", { className: "sh-sun-times" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-sun-time" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-label" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-icon" }, /* @__PURE__ */ React6.createElement(SvgSunrise, { size: 12 })), t("sun.rise")), /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-val" }, nextRising)), /* @__PURE__ */ React6.createElement("div", { className: "sh-sun-time" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-label" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-icon sh-sun-time-icon--set" }, /* @__PURE__ */ React6.createElement(SvgSunset, { size: 12 })), t("sun.set")), /* @__PURE__ */ React6.createElement("span", { className: "sh-sun-time-val" }, nextSetting))));
+    isAbove ? /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("circle", { className: "sh-sun-halo", cx: sunPoint.x, cy: sunPoint.y, r: "11" }), /* @__PURE__ */ React7.createElement("circle", { className: "sh-sun-dot", cx: sunPoint.x, cy: sunPoint.y, r: "5.5" })) : /* @__PURE__ */ React7.createElement("g", { className: "sh-sun-moon" }, /* @__PURE__ */ React7.createElement("circle", { cx: "100", cy: "63", r: "5.5" }), /* @__PURE__ */ React7.createElement("circle", { className: "sh-sun-moon-cut", cx: "102.8", cy: "61", r: "5.5" }))
+  )), /* @__PURE__ */ React7.createElement("div", { className: "sh-sun-times" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-sun-time" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-label" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-icon" }, /* @__PURE__ */ React7.createElement(SvgSunrise, { size: 12 })), t("sun.rise")), /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-val" }, nextRising)), /* @__PURE__ */ React7.createElement("div", { className: "sh-sun-time" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-label" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-icon sh-sun-time-icon--set" }, /* @__PURE__ */ React7.createElement(SvgSunset, { size: 12 })), t("sun.set")), /* @__PURE__ */ React7.createElement("span", { className: "sh-sun-time-val" }, nextSetting))));
 }
 function WeatherWidget({ device }) {
   const { t } = useSmartHomeI18n();
@@ -3824,24 +4808,24 @@ function WeatherWidget({ device }) {
   const details = [
     {
       key: "humidity",
-      icon: /* @__PURE__ */ React6.createElement(SvgDrop, { size: 13 }),
+      icon: /* @__PURE__ */ React7.createElement(SvgDrop, { size: 13 }),
       label: t("weather.humidity"),
       value: device.state.humidity != null ? `${device.state.humidity}%` : "\u2014"
     },
     {
       key: "pressure",
-      icon: /* @__PURE__ */ React6.createElement(SvgGauge, { size: 13 }),
+      icon: /* @__PURE__ */ React7.createElement(SvgGauge, { size: 13 }),
       label: t("weather.pressure"),
       value: device.state.pressure != null ? `${device.state.pressure} ${device.state.pressureUnit || "hPa"}` : "\u2014"
     },
     {
       key: "wind",
-      icon: /* @__PURE__ */ React6.createElement(SvgWind, { size: 13 }),
+      icon: /* @__PURE__ */ React7.createElement(SvgWind, { size: 13 }),
       label: t("weather.wind"),
       value: device.state.windSpeed != null ? `${device.state.windSpeed} ${device.state.windSpeedUnit || "km/h"}` : "\u2014"
     }
   ];
-  return /* @__PURE__ */ React6.createElement("div", { className: "sh-weather-widget sh-metric-card" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React6.createElement("span", { className: "sh-widget-icon sh-widget-icon--weather" }, getWeatherSvgIcon(state, 20)), /* @__PURE__ */ React6.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React6.createElement("h3", { className: "sh-weather-name", title: device.name }, device.name), /* @__PURE__ */ React6.createElement("p", { className: "sh-weather-state" }, stateLabel)))), temp != null && /* @__PURE__ */ React6.createElement("div", { className: "sh-weather-temp" }, temp, /* @__PURE__ */ React6.createElement("span", null, tempUnit)), /* @__PURE__ */ React6.createElement("div", { className: "sh-weather-details" }, details.map((detail) => /* @__PURE__ */ React6.createElement("div", { className: "sh-weather-detail", key: detail.key }, /* @__PURE__ */ React6.createElement("span", { className: "sh-weather-detail-icon" }, detail.icon), /* @__PURE__ */ React6.createElement("strong", null, detail.value), /* @__PURE__ */ React6.createElement("span", { className: "sh-weather-detail-label" }, detail.label)))));
+  return /* @__PURE__ */ React7.createElement("div", { className: "sh-weather-widget sh-metric-card" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-head" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-title" }, /* @__PURE__ */ React7.createElement("span", { className: "sh-widget-icon sh-widget-icon--weather" }, getWeatherSvgIcon(state, 20)), /* @__PURE__ */ React7.createElement("div", { className: "sh-widget-heading" }, /* @__PURE__ */ React7.createElement("h3", { className: "sh-weather-name", title: device.name }, device.name), /* @__PURE__ */ React7.createElement("p", { className: "sh-weather-state" }, stateLabel)))), temp != null && /* @__PURE__ */ React7.createElement("div", { className: "sh-weather-temp" }, temp, /* @__PURE__ */ React7.createElement("span", null, tempUnit)), /* @__PURE__ */ React7.createElement("div", { className: "sh-weather-details" }, details.map((detail) => /* @__PURE__ */ React7.createElement("div", { className: "sh-weather-detail", key: detail.key }, /* @__PURE__ */ React7.createElement("span", { className: "sh-weather-detail-icon" }, detail.icon), /* @__PURE__ */ React7.createElement("strong", null, detail.value), /* @__PURE__ */ React7.createElement("span", { className: "sh-weather-detail-label" }, detail.label)))));
 }
 var CACHE_DEVICES_KEY = "momaismarthome:devices";
 var CACHE_CONNS_KEY = "momaismarthome:connections";
@@ -3850,7 +4834,7 @@ var CACHE_HAS_SAVED_KEY = "momaismarthome:has_saved_conn";
 function SmartHomePageInner(props) {
   const isPageActive = useExtensionVisibility(props?.isActive, "momai-smarthome");
   const { t } = useSmartHomeI18n();
-  const [connections, setConnections] = useState4(() => {
+  const [connections, setConnections] = useState5(() => {
     try {
       const saved = typeof localStorage !== "undefined" ? localStorage.getItem(CACHE_CONNS_KEY) : null;
       return saved ? JSON.parse(saved) : [];
@@ -3858,7 +4842,7 @@ function SmartHomePageInner(props) {
       return [];
     }
   });
-  const [devices, setDevices] = useState4(() => {
+  const [devices, setDevices] = useState5(() => {
     try {
       const saved = typeof localStorage !== "undefined" ? localStorage.getItem(CACHE_DEVICES_KEY) : null;
       return saved ? JSON.parse(saved) : [];
@@ -3866,21 +4850,21 @@ function SmartHomePageInner(props) {
       return [];
     }
   });
-  const [isConnected, setIsConnected] = useState4(() => {
+  const [isConnected, setIsConnected] = useState5(() => {
     try {
       return typeof localStorage !== "undefined" && localStorage.getItem(CACHE_CONNECTED_KEY) === "true";
     } catch {
       return false;
     }
   });
-  const [hasSavedConnection, setHasSavedConnection] = useState4(() => {
+  const [hasSavedConnection, setHasSavedConnection] = useState5(() => {
     try {
       return typeof localStorage !== "undefined" && localStorage.getItem(CACHE_HAS_SAVED_KEY) === "true";
     } catch {
       return false;
     }
   });
-  const [loading, setLoading] = useState4(() => {
+  const [loading, setLoading] = useState5(() => {
     try {
       const savedDevs = typeof localStorage !== "undefined" ? localStorage.getItem(CACHE_DEVICES_KEY) : null;
       return !savedDevs;
@@ -3888,25 +4872,40 @@ function SmartHomePageInner(props) {
       return true;
     }
   });
-  const [activeFilter, setActiveFilter] = useState4("controllable");
-  const [showConnectModal, setShowConnectModal] = useState4(false);
-  const [showAutomations, setShowAutomations] = useState4(false);
-  const [selectedDevice, setSelectedDevice] = useState4(null);
-  const [deviceMenu, setDeviceMenu] = useState4(null);
-  const [haUrl, setHaUrl] = useState4("http://homeassistant.local:8123");
-  const [haToken, setHaToken] = useState4("");
-  const [showToken, setShowToken] = useState4(false);
-  const [connectError, setConnectError] = useState4(null);
-  const [connecting, setConnecting] = useState4(false);
-  const [isSyncing, setIsSyncing] = useState4(false);
-  const [pendingDeviceIds, setPendingDeviceIds] = useState4(/* @__PURE__ */ new Set());
-  const pendingDeviceIdsRef = useRef3(/* @__PURE__ */ new Set());
-  const recentInteractionsRef = useRef3(/* @__PURE__ */ new Map());
-  const latestUiIntendedOnRef = useRef3(/* @__PURE__ */ new Map());
-  const desiredToggleStateRef = useRef3(/* @__PURE__ */ new Map());
-  const lastSentToggleStateRef = useRef3(/* @__PURE__ */ new Map());
-  const inFlightToggleRunnerRef = useRef3(/* @__PURE__ */ new Map());
-  const contentRef = useRef3(null);
+  const [activeFilter, setActiveFilter] = useState5("controllable");
+  const [showConnectModal, setShowConnectModal] = useState5(false);
+  const [selectedDevice, setSelectedDevice] = useState5(null);
+  const [deviceMenu, setDeviceMenu] = useState5(null);
+  const [haUrl, setHaUrl] = useState5("http://homeassistant.local:8123");
+  const [haToken, setHaToken] = useState5("");
+  const [showToken, setShowToken] = useState5(false);
+  const [connectError, setConnectError] = useState5(null);
+  const [connecting, setConnecting] = useState5(false);
+  const [isSyncing, setIsSyncing] = useState5(false);
+  const [deviceErrors, setDeviceErrors] = useState5({});
+  const [pendingClimateIds, setPendingClimateIds] = useState5(/* @__PURE__ */ new Set());
+  const [pendingDeviceIds, setPendingDeviceIds] = useState5(/* @__PURE__ */ new Set());
+  const pendingDeviceIdsRef = useRef4(/* @__PURE__ */ new Set());
+  const recentInteractionsRef = useRef4(/* @__PURE__ */ new Map());
+  const latestUiIntendedOnRef = useRef4(/* @__PURE__ */ new Map());
+  const desiredToggleStateRef = useRef4(/* @__PURE__ */ new Map());
+  const lastSentToggleStateRef = useRef4(/* @__PURE__ */ new Map());
+  const inFlightToggleRunnerRef = useRef4(/* @__PURE__ */ new Map());
+  const contentRef = useRef4(null);
+  const devicesRef = useRef4(devices);
+  devicesRef.current = devices;
+  const hasSavedConnectionRef = useRef4(hasSavedConnection);
+  hasSavedConnectionRef.current = hasSavedConnection;
+  const mountedRef = useRef4(true);
+  const loadStatusSeqRef = useRef4(0);
+  const statusSeqRef = useRef4(0);
+  const devicesRequestSeqRef = useRef4(0);
+  const resyncSeqRef = useRef4(0);
+  const connectModalRef = useRef4(null);
+  const connectCloseRef = useRef4(() => {
+  });
+  const latestTempTargetsRef = useRef4(/* @__PURE__ */ new Map());
+  const pendingClimateIdsRef = useRef4(/* @__PURE__ */ new Set());
   const applyInteractionGuards = (devs) => {
     const now = Date.now();
     for (const [id, guard] of recentInteractionsRef.current.entries()) {
@@ -3928,33 +4927,119 @@ function SmartHomePageInner(props) {
       };
     });
   };
-  useEffect3(() => {
-    loadStatus();
+  useEffect4(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadStatusSeqRef.current += 1;
+      statusSeqRef.current += 1;
+      devicesRequestSeqRef.current += 1;
+      resyncSeqRef.current += 1;
+    };
   }, []);
-  useEffect3(() => {
+  useEffect4(() => {
+    void loadStatus();
+  }, []);
+  useEffect4(() => {
     if (!loading) return;
-    const t2 = setTimeout(() => setLoading(false), 8e3);
-    return () => clearTimeout(t2);
+    const timer = setTimeout(() => setLoading(false), 8e3);
+    return () => clearTimeout(timer);
   }, [loading]);
-  useEffect3(() => {
+  useEffect4(() => {
     if (isConnected) return;
     setSelectedDevice(null);
     setDeviceMenu(null);
   }, [isConnected]);
-  useEffect3(() => {
+  useEffect4(() => {
     const el = contentRef.current;
     if (!el) return;
     const target = el;
     target.inert = !isConnected;
   }, [isConnected, hasSavedConnection]);
-  useEffect3(() => {
+  const sseStatus = useExtensionEvents({
+    extensionId: EXT_ID,
+    enabled: hasSavedConnection && isPageActive,
+    onEvent: (payload) => {
+      if (payload?.eventType === "connection_changed") {
+        const connected = Boolean(payload.data?.connected);
+        setIsConnected(connected);
+        if (!connected) {
+          if (payload.data?.error) setConnectError(payload.data.error);
+        } else {
+          setConnectError(null);
+          const requestId = ++devicesRequestSeqRef.current;
+          api.getDevices().then((devs) => {
+            if (!mountedRef.current || requestId !== devicesRequestSeqRef.current) return;
+            if (Array.isArray(devs)) {
+              setDevices(applyInteractionGuards(deduplicateDevicesByName(devs)));
+            }
+          }).catch((err) => console.warn("[SmartHome] sse_device_refresh_failed", err));
+        }
+      } else if (payload?.eventType === "state_changed") {
+        const updatedDevice = payload.data?.device;
+        if (updatedDevice && updatedDevice.id) {
+          const guard = recentInteractionsRef.current.get(updatedDevice.id);
+          if (guard) {
+            if (Date.now() < guard.until) {
+              if (updatedDevice.state?.on !== void 0 && updatedDevice.state.on !== guard.intendedOn) {
+                return;
+              }
+            } else {
+              recentInteractionsRef.current.delete(updatedDevice.id);
+            }
+          }
+          setDevices((prevDevices) => {
+            const index = prevDevices.findIndex((d) => d.id === updatedDevice.id);
+            if (index >= 0) {
+              const updated = [...prevDevices];
+              updated[index] = {
+                ...updated[index],
+                ...updatedDevice,
+                state: {
+                  ...updated[index].state,
+                  ...updatedDevice.state,
+                  brightness: updatedDevice.state?.brightness ?? updated[index].state?.brightness ?? null
+                },
+                attributes: { ...updated[index].attributes, ...updatedDevice.attributes }
+              };
+              return updated;
+            } else {
+              return deduplicateDevicesByName([...prevDevices, updatedDevice]);
+            }
+          });
+          setSelectedDevice((prevSelected) => {
+            if (prevSelected && prevSelected.id === updatedDevice.id) {
+              return {
+                ...prevSelected,
+                ...updatedDevice,
+                state: {
+                  ...prevSelected.state,
+                  ...updatedDevice.state,
+                  brightness: updatedDevice.state?.brightness ?? prevSelected.state?.brightness ?? null
+                },
+                attributes: { ...prevSelected.attributes, ...updatedDevice.attributes }
+              };
+            }
+            return prevSelected;
+          });
+        }
+      }
+    }
+  });
+  useEffect4(() => {
     if (!hasSavedConnection || !isPageActive) return;
     let timer = null;
     let cancelled = false;
     const tick = async () => {
       if (cancelled) return;
       try {
+        const statusRequestId = ++statusSeqRef.current;
         const status = await api.getStatus();
+        if (cancelled || !mountedRef.current) return;
+        if (statusRequestId !== statusSeqRef.current) {
+          timer = setTimeout(tick, 3e4);
+          return;
+        }
         const haProvider = status?.providerStatus?.providers?.homeassistant;
         const connected = Boolean(status?.connected && haProvider?.connected !== false);
         setIsConnected(connected);
@@ -3962,137 +5047,83 @@ function SmartHomePageInner(props) {
           if (status?.lastError || haProvider?.error) {
             setConnectError(status?.lastError || haProvider?.error || null);
           }
-        } else {
-          setConnectError(null);
-          const devs = await api.getDevices();
-          if (Array.isArray(devs)) {
-            const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs));
-            setDevices(deduplicated);
-          }
+          timer = setTimeout(tick, 3e4);
+          return;
         }
-        timer = setTimeout(tick, connected ? 6e4 : 3e4);
+        setConnectError(null);
+        const devicesRequestId = ++devicesRequestSeqRef.current;
+        const devs = await api.getDevices();
+        if (cancelled || !mountedRef.current) return;
+        if (devicesRequestId !== devicesRequestSeqRef.current) {
+          timer = setTimeout(tick, 6e4);
+          return;
+        }
+        if (Array.isArray(devs)) {
+          const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs));
+          setDevices(deduplicated);
+        }
+        timer = setTimeout(tick, 6e4);
       } catch (err) {
-        console.warn("[SmartHome] Erro na sincroniza\xE7\xE3o peri\xF3dica:", err);
+        if (cancelled || !mountedRef.current) return;
+        console.warn("[SmartHome] periodic_sync_failed", err);
         timer = setTimeout(tick, 3e4);
       }
     };
-    tick();
+    void tick();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
   }, [hasSavedConnection, isPageActive]);
-  useEffect3(() => {
-    if (!hasSavedConnection || !isPageActive) return;
-    let eventSource = null;
-    try {
-      const sseUrl = `${getApiBaseUrl2()}/extensions/events`;
-      eventSource = new EventSource(sseUrl);
-      eventSource.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload.type === "extension_event") {
-            if (payload.eventType === "connection_changed") {
-              const connected = Boolean(payload.data?.connected);
-              setIsConnected(connected);
-              if (!connected) {
-                if (payload.data?.error) setConnectError(payload.data.error);
-              } else {
-                setConnectError(null);
-                api.getDevices().then((devs) => {
-                  if (Array.isArray(devs)) setDevices(applyInteractionGuards(deduplicateDevicesByName(devs)));
-                }).catch(() => {
-                });
-              }
-            } else if (payload.eventType === "state_changed") {
-              const updatedDevice = payload.data?.device;
-              if (updatedDevice && updatedDevice.id) {
-                const guard = recentInteractionsRef.current.get(updatedDevice.id);
-                if (guard) {
-                  if (Date.now() < guard.until) {
-                    if (updatedDevice.state?.on !== void 0 && updatedDevice.state.on !== guard.intendedOn) {
-                      return;
-                    }
-                  } else {
-                    recentInteractionsRef.current.delete(updatedDevice.id);
-                  }
-                }
-                setDevices((prevDevices) => {
-                  const index = prevDevices.findIndex((d) => d.id === updatedDevice.id);
-                  if (index >= 0) {
-                    const updated = [...prevDevices];
-                    updated[index] = {
-                      ...updated[index],
-                      ...updatedDevice,
-                      state: {
-                        ...updated[index].state,
-                        ...updatedDevice.state,
-                        brightness: updatedDevice.state?.brightness ?? updated[index].state?.brightness ?? null
-                      },
-                      attributes: { ...updated[index].attributes, ...updatedDevice.attributes }
-                    };
-                    return updated;
-                  } else {
-                    return deduplicateDevicesByName([...prevDevices, updatedDevice]);
-                  }
-                });
-                setSelectedDevice((prevSelected) => {
-                  if (prevSelected && prevSelected.id === updatedDevice.id) {
-                    return {
-                      ...prevSelected,
-                      ...updatedDevice,
-                      state: {
-                        ...prevSelected.state,
-                        ...updatedDevice.state,
-                        brightness: updatedDevice.state?.brightness ?? prevSelected.state?.brightness ?? null
-                      },
-                      attributes: { ...prevSelected.attributes, ...updatedDevice.attributes }
-                    };
-                  }
-                  return prevSelected;
-                });
-              }
-            }
-          }
-        } catch (err) {
-          console.warn("[SmartHome] Erro ao processar evento SSE:", err);
-        }
-      };
-    } catch (err) {
-      console.warn("[SmartHome] Erro ao conectar ao EventSource SSE:", err);
-    }
-    return () => {
-      if (eventSource) {
-        eventSource.close();
+  const deviceErrorMessage = (deviceId) => deviceErrors[deviceId] || "";
+  const setDeviceError = (deviceId, message) => {
+    setDeviceErrors((prev) => {
+      if (!message) {
+        if (!(deviceId in prev)) return prev;
+        const next = { ...prev };
+        delete next[deviceId];
+        return next;
       }
-    };
-  }, [hasSavedConnection]);
+      return { ...prev, [deviceId]: message };
+    });
+  };
   const handleResync = async () => {
     if (isSyncing) return;
     setIsSyncing(true);
+    const requestId = ++resyncSeqRef.current;
+    const statusRequestId = ++statusSeqRef.current;
     try {
       const status = await api.getStatus();
+      if (!mountedRef.current || requestId !== resyncSeqRef.current || statusRequestId !== statusSeqRef.current) return;
       const haProvider = status?.providerStatus?.providers?.homeassistant;
       const connected = Boolean(status?.connected && haProvider?.connected !== false);
       setIsConnected(connected);
       if (connected) {
         setConnectError(null);
+        const devicesRequestId = ++devicesRequestSeqRef.current;
         const devs = await api.syncDevices();
-        const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs));
-        setDevices(deduplicated);
+        if (!mountedRef.current || requestId !== resyncSeqRef.current || devicesRequestId !== devicesRequestSeqRef.current) return;
+        if (Array.isArray(devs)) {
+          const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs));
+          setDevices(deduplicated);
+        }
       } else {
         setConnectError(status?.lastError || haProvider?.error || t("errors.serverUnavailable"));
       }
     } catch (err) {
-      console.warn("[SmartHome] Erro na resincroniza\xE7\xE3o manual:", err);
-      setConnectError(err.message || t("errors.reconnectFailed"));
+      if (!mountedRef.current || requestId !== resyncSeqRef.current) return;
+      console.warn("[SmartHome] manual_resync_failed", err);
+      setConnectError(err?.message || t("errors.reconnectFailed"));
     } finally {
-      setIsSyncing(false);
+      if (mountedRef.current && requestId === resyncSeqRef.current) {
+        setIsSyncing(false);
+      }
     }
   };
-  const fetchLastConnection = async () => {
+  const fetchLastConnection = async (shouldApply) => {
     try {
       const last = await api.getLastConnection();
+      if (!mountedRef.current || shouldApply && !shouldApply()) return;
       if (last && typeof last === "object" && last.url) {
         setHaUrl(last.url);
         if (last.token) setHaToken(last.token);
@@ -4101,16 +5132,19 @@ function SmartHomePageInner(props) {
         setHaUrl("http://homeassistant.local:8123");
       }
     } catch (err) {
-      console.warn("[SmartHome] Erro ao buscar \xFAltima conex\xE3o:", err);
+      if (!mountedRef.current || shouldApply && !shouldApply()) return;
+      console.warn("[SmartHome] last_connection_failed", err);
       setHaUrl("http://homeassistant.local:8123");
     }
   };
   const loadStatus = async () => {
-    if (devices.length === 0) {
+    const requestId = ++loadStatusSeqRef.current;
+    if (devicesRef.current.length === 0) {
       setLoading(true);
     }
     try {
       const conns = await api.listConnections();
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return;
       const connsOk = Array.isArray(conns);
       if (connsOk) {
         setConnections(conns);
@@ -4118,13 +5152,16 @@ function SmartHomePageInner(props) {
           localStorage.setItem(CACHE_CONNS_KEY, JSON.stringify(conns));
         }
       }
-      await fetchLastConnection();
-      const hasSaved = connsOk ? Boolean(conns && conns.length > 0) : hasSavedConnection;
+      await fetchLastConnection(() => requestId === loadStatusSeqRef.current);
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return;
+      const hasSaved = connsOk ? Boolean(conns && conns.length > 0) : hasSavedConnectionRef.current;
       setHasSavedConnection(hasSaved);
       if (typeof localStorage !== "undefined") {
         localStorage.setItem(CACHE_HAS_SAVED_KEY, hasSaved ? "true" : "false");
       }
+      const statusRequestId = ++statusSeqRef.current;
       const status = await api.getStatus();
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current || statusRequestId !== statusSeqRef.current) return;
       const haProvider = status?.providerStatus?.providers?.homeassistant;
       const connected = Boolean(status?.connected && haProvider?.connected !== false);
       setIsConnected(connected);
@@ -4138,45 +5175,51 @@ function SmartHomePageInner(props) {
       } else {
         setConnectError(null);
       }
+      const devicesRequestId = ++devicesRequestSeqRef.current;
       const devs = await api.getDevices();
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current || devicesRequestId !== devicesRequestSeqRef.current) return;
       const deduplicated = applyInteractionGuards(deduplicateDevicesByName(devs || []));
       setDevices(deduplicated);
       if (typeof localStorage !== "undefined") {
         localStorage.setItem(CACHE_DEVICES_KEY, JSON.stringify(deduplicated));
       }
     } catch (err) {
-      console.warn("[SmartHome] Erro ao carregar status:", err);
+      if (!mountedRef.current || requestId !== loadStatusSeqRef.current) return;
+      console.warn("[SmartHome] load_status_failed", err);
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === loadStatusSeqRef.current) {
+        setLoading(false);
+      }
     }
-  };
-  const openConnectModal = async () => {
-    setShowConnectModal(true);
-    await fetchLastConnection();
   };
   const handleConnect = async (e) => {
     e.preventDefault();
-    if (!haUrl.trim() || !haToken.trim()) return;
+    if (connecting || !haUrl.trim() || !haToken.trim()) return;
     setConnecting(true);
     setConnectError(null);
     try {
       const result = await api.connectToHomeAssistant(haUrl.trim(), haToken.trim());
-      if (result.success || result.ok) {
+      if (!mountedRef.current) return;
+      if (result?.success || result?.ok) {
         setShowConnectModal(false);
         setHasSavedConnection(true);
         await loadStatus();
       } else {
-        setConnectError(result.message || result.error || t("errors.connectFailed"));
+        setConnectError(result?.message || result?.error || t("errors.connectFailed"));
       }
     } catch (err) {
-      setConnectError(err.message || t("errors.connectFailed"));
+      if (!mountedRef.current) return;
+      console.warn("[SmartHome] connect_failed", err);
+      setConnectError(err?.message || t("errors.connectFailed"));
+    } finally {
+      if (mountedRef.current) setConnecting(false);
     }
-    setConnecting(false);
   };
   const handleDisconnectAll = async () => {
     try {
       setLoading(true);
       const result = await api.disconnectAll();
+      if (!mountedRef.current) return;
       if (result?.ok === false || result?.success === false) {
         throw new Error(result.error || result.message || t("errors.disconnectFailed"));
       }
@@ -4185,7 +5228,12 @@ function SmartHomePageInner(props) {
       setDevices([]);
       setConnections([]);
       setSelectedDevice(null);
+      setDeviceMenu(null);
       setConnectError(null);
+      setDeviceErrors({});
+      setPendingClimateIds(/* @__PURE__ */ new Set());
+      pendingClimateIdsRef.current = /* @__PURE__ */ new Set();
+      latestTempTargetsRef.current.clear();
       if (typeof localStorage !== "undefined") {
         localStorage.removeItem(CACHE_CONNS_KEY);
         localStorage.removeItem(CACHE_DEVICES_KEY);
@@ -4193,10 +5241,11 @@ function SmartHomePageInner(props) {
         localStorage.removeItem(CACHE_HAS_SAVED_KEY);
       }
     } catch (err) {
-      console.warn("[SmartHome] Erro ao desconectar:", err);
-      setConnectError(err.message || t("errors.disconnectFailed"));
+      if (!mountedRef.current) return;
+      console.warn("[SmartHome] disconnect_failed", err);
+      setConnectError(err?.message || t("errors.disconnectFailed"));
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
   const applyLocalDeviceState = (device) => {
@@ -4221,6 +5270,8 @@ function SmartHomePageInner(props) {
     });
   };
   const toggleDevice = async (device) => {
+    if (!isConnected) return;
+    setDeviceError(device.id, null);
     const providerType = device.provider?.toLowerCase().replace(/\s+/g, "") || "homeassistant";
     const related = device.attributes?.relatedEntities || [device];
     const allIds = [device.id, ...related.map((r) => r.id)];
@@ -4257,12 +5308,13 @@ function SmartHomePageInner(props) {
             );
             const failed = results.some((r) => !r || r.ok === false || r.success === false || Boolean(r.error));
             if (failed) {
-              console.warn("[SmartHome] Falha ao alternar dispositivo:", results);
+              console.warn("[SmartHome] toggle_command_failed", results);
               if (!desiredToggleStateRef.current.has(device.id)) {
                 const rollbackOn = lastSentToggleStateRef.current.has(device.id) ? lastSentToggleStateRef.current.get(device.id) : !targetOn;
                 latestUiIntendedOnRef.current.set(device.id, rollbackOn);
                 applyLocalDeviceState({ ...device, state: { ...device.state, on: rollbackOn } });
                 for (const id of allIds) recentInteractionsRef.current.delete(id);
+                setDeviceError(device.id, t("errors.commandFailed"));
               }
             } else {
               lastSentToggleStateRef.current.set(device.id, targetOn);
@@ -4270,14 +5322,16 @@ function SmartHomePageInner(props) {
               for (const id of allIds) {
                 recentInteractionsRef.current.set(id, { intendedOn: targetOn, until: refreshedUntil });
               }
+              setDeviceError(device.id, null);
             }
           } catch (err) {
-            console.error("[SmartHome] Erro ao alternar dispositivo:", err);
+            console.warn("[SmartHome] toggle_command_error", err);
             if (!desiredToggleStateRef.current.has(device.id)) {
               const rollbackOn = lastSentToggleStateRef.current.has(device.id) ? lastSentToggleStateRef.current.get(device.id) : !targetOn;
               latestUiIntendedOnRef.current.set(device.id, rollbackOn);
               applyLocalDeviceState({ ...device, state: { ...device.state, on: rollbackOn } });
               for (const id of allIds) recentInteractionsRef.current.delete(id);
+              setDeviceError(device.id, t("errors.commandFailed"));
             }
           }
         }
@@ -4295,27 +5349,92 @@ function SmartHomePageInner(props) {
     return runner;
   };
   const setBrightness = async (device, brightness) => {
+    if (!isConnected) return;
+    const current = devicesRef.current.find((d) => d.id === device.id) || device;
+    const previousOn = Boolean(current.state.on);
+    const previousBrightness = current.state.brightness ?? null;
+    setDeviceError(device.id, null);
     recentInteractionsRef.current.set(device.id, { intendedOn: true, until: Date.now() + 5e3 });
     setDevices((prev) => prev.map((d) => d.id === device.id ? { ...d, state: { ...d.state, on: true, brightness } } : d));
     setSelectedDevice((prev) => prev && prev.id === device.id ? { ...prev, state: { ...prev.state, on: true, brightness } } : prev);
-    try {
-      const result = await api.turnOnDevice(device.id, device.provider?.toLowerCase().replace(/\s+/g, "") || "homeassistant", { brightness });
-      if (result?.ok === false || result?.success === false) {
-        recentInteractionsRef.current.delete(device.id);
-        setDevices((prev) => prev.map((d) => d.id === device.id ? { ...d, state: { ...d.state, brightness: device.state.brightness } } : d));
-      }
-    } catch {
+    const rollback = () => {
       recentInteractionsRef.current.delete(device.id);
-      setDevices((prev) => prev.map((d) => d.id === device.id ? { ...d, state: { ...d.state, brightness: device.state.brightness } } : d));
+      setDevices(
+        (prev) => prev.map(
+          (d) => d.id === device.id ? { ...d, state: { ...d.state, on: previousOn, brightness: previousBrightness } } : d
+        )
+      );
+      setSelectedDevice(
+        (prev) => prev && prev.id === device.id ? { ...prev, state: { ...prev.state, on: previousOn, brightness: previousBrightness } } : prev
+      );
+      setDeviceError(device.id, t("errors.commandFailed"));
+    };
+    try {
+      const result = await api.turnOnDevice(
+        device.id,
+        device.provider?.toLowerCase().replace(/\s+/g, "") || "homeassistant",
+        { brightness }
+      );
+      if (result?.ok === false || result?.success === false || Boolean(result?.error)) {
+        rollback();
+      }
+    } catch (err) {
+      console.warn("[SmartHome] brightness_command_failed", err);
+      rollback();
     }
   };
   const adjustTemp = async (device, delta) => {
-    const newTemp = Math.min(30, Math.max(16, (device.state.targetTemperature || 22) + delta));
-    const result = await api.setClimate(device.id, newTemp, void 0, device.provider?.toLowerCase().replace(/\s+/g, "") || "homeassistant");
-    if (result?.ok === false || result?.success === false) return;
+    if (!isConnected || pendingClimateIdsRef.current.has(device.id)) return;
+    const current = devicesRef.current.find((d) => d.id === device.id) || device;
+    const previousTemp = current.state.targetTemperature ?? current.state.temperature ?? 22;
+    const baseTemp = latestTempTargetsRef.current.get(device.id) ?? previousTemp;
+    const newTemp = Math.min(30, Math.max(16, baseTemp + delta));
+    latestTempTargetsRef.current.set(device.id, newTemp);
+    const nextPending = new Set(pendingClimateIdsRef.current);
+    nextPending.add(device.id);
+    pendingClimateIdsRef.current = nextPending;
+    setPendingClimateIds(new Set(nextPending));
+    setDeviceError(device.id, null);
     setDevices(
       (prev) => prev.map((d) => d.id === device.id ? { ...d, state: { ...d.state, targetTemperature: newTemp } } : d)
     );
+    setSelectedDevice(
+      (prev) => prev && prev.id === device.id ? { ...prev, state: { ...prev.state, targetTemperature: newTemp } } : prev
+    );
+    try {
+      const result = await api.setClimate(
+        device.id,
+        newTemp,
+        void 0,
+        device.provider?.toLowerCase().replace(/\s+/g, "") || "homeassistant"
+      );
+      if (result?.ok === false || result?.success === false || Boolean(result?.error)) {
+        throw new Error(result?.error || "climate_failed");
+      }
+    } catch (err) {
+      console.warn("[SmartHome] climate_command_failed", err);
+      latestTempTargetsRef.current.delete(device.id);
+      setDevices(
+        (prev) => prev.map((d) => d.id === device.id ? { ...d, state: { ...d.state, targetTemperature: previousTemp } } : d)
+      );
+      setSelectedDevice(
+        (prev) => prev && prev.id === device.id ? { ...prev, state: { ...prev.state, targetTemperature: previousTemp } } : prev
+      );
+      setDeviceError(device.id, t("errors.commandFailed"));
+    } finally {
+      latestTempTargetsRef.current.delete(device.id);
+      const updated = new Set(pendingClimateIdsRef.current);
+      updated.delete(device.id);
+      pendingClimateIdsRef.current = updated;
+      if (mountedRef.current) setPendingClimateIds(new Set(updated));
+    }
+  };
+  const openDeviceCardControl = (device) => {
+    if (!isConnected) return;
+    const opened = openDeviceOverlay(device, devicesRef.current);
+    if (!opened) {
+      setSelectedDevice(device);
+    }
   };
   const rooms = [...new Set(devices.map((d) => d.room).filter(Boolean))];
   const filteredDevices = devices.filter((d) => {
@@ -4329,103 +5448,102 @@ function SmartHomePageInner(props) {
   const activeDevicesTotal = devices.filter((d) => CONTROLLABLE_DOMAINS.includes(d.domain) && d.state.on).length;
   const controllableCount = devices.filter((d) => CONTROLLABLE_DOMAINS.includes(d.domain)).length;
   const sensorsCount = devices.filter((d) => !CONTROLLABLE_DOMAINS.includes(d.domain)).length;
-  return /* @__PURE__ */ React6.createElement("div", { className: "sh-root" }, /* @__PURE__ */ React6.createElement(SmartHomeStyles, null), showConnectModal && /* @__PURE__ */ React6.createElement("div", { className: "sh-modal-overlay" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-modal" }, /* @__PURE__ */ React6.createElement("h3", { style: { fontSize: "20px", fontWeight: 700, margin: "0 0 8px", color: "#f8fafc" } }, t("connect.title")), /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "13px", color: "#94a3b8", margin: "0 0 20px", lineHeight: 1.5 } }, t("connect.description")), /* @__PURE__ */ React6.createElement("form", { onSubmit: handleConnect }, /* @__PURE__ */ React6.createElement("label", { className: "sh-label" }, t("connect.urlLabel")), /* @__PURE__ */ React6.createElement("input", { className: "sh-input", type: "url", required: true, placeholder: "http://homeassistant.local:8123", value: haUrl, onChange: (e) => setHaUrl(e.target.value) }), /* @__PURE__ */ React6.createElement("label", { className: "sh-label" }, t("connect.tokenLabel")), /* @__PURE__ */ React6.createElement("div", { style: { position: "relative", width: "100%" } }, /* @__PURE__ */ React6.createElement(
-    "input",
-    {
-      className: "sh-input",
-      type: showToken ? "text" : "password",
-      required: true,
-      placeholder: "eyJhbGciOiJIUzI1NiIs...",
-      value: haToken,
-      onChange: (e) => setHaToken(e.target.value),
-      style: { paddingRight: "38px" }
-    }
-  ), /* @__PURE__ */ React6.createElement(
-    "button",
-    {
-      type: "button",
-      onClick: () => setShowToken(!showToken),
-      title: showToken ? t("connect.hideToken") : t("connect.showToken"),
-      style: {
-        position: "absolute",
-        right: "10px",
-        top: "50%",
-        transform: "translateY(-50%)",
-        background: "none",
-        border: "none",
-        color: "#a78bfa",
-        cursor: "pointer",
-        padding: "4px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center"
-      }
-    },
-    showToken ? /* @__PURE__ */ React6.createElement(SvgEyeOff, { size: 16 }) : /* @__PURE__ */ React6.createElement(SvgEye, { size: 16 })
-  )), connectError && /* @__PURE__ */ React6.createElement("p", { style: { color: "#f87171", fontSize: "13px", marginTop: "12px" } }, connectError), /* @__PURE__ */ React6.createElement("div", { style: { display: "flex", gap: "12px", marginTop: "24px", justifyContent: "flex-end" } }, /* @__PURE__ */ React6.createElement("button", { type: "button", className: "sh-btn", onClick: () => {
+  const showStale = isConnected && (sseStatus === "reconnecting" || sseStatus === "connecting");
+  const closeConnectModal = () => {
     setShowConnectModal(false);
     setConnectError(null);
-  } }, t("connect.cancel")), /* @__PURE__ */ React6.createElement("button", { type: "submit", className: "sh-btn-primary", disabled: connecting }, connecting ? t("connect.connecting") : t("connect.connect")))))), loading && !hasSavedConnection ? /* @__PURE__ */ React6.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React6.createElement("p", { style: { color: "#94a3b8" } }, t("auth.loading"))) : !hasSavedConnection ? /* @__PURE__ */ React6.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-card" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-left" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-icon", style: { overflow: "hidden", padding: 6 } }, /* @__PURE__ */ React6.createElement(
+  };
+  connectCloseRef.current = closeConnectModal;
+  useEffect4(() => {
+    if (!showConnectModal) return;
+    const previouslyFocused = document.activeElement;
+    const node = connectModalRef.current;
+    const focusable = node?.querySelector(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    focusable?.focus();
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        connectCloseRef.current?.();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+        previouslyFocused.focus();
+      }
+    };
+  }, [showConnectModal]);
+  return /* @__PURE__ */ React7.createElement("div", { className: "sh-root" }, /* @__PURE__ */ React7.createElement(SmartHomeStyles, null), showConnectModal && /* @__PURE__ */ React7.createElement(
+    "div",
+    {
+      className: "sh-modal-overlay",
+      onMouseDown: (e) => {
+        if (e.target === e.currentTarget) closeConnectModal();
+      }
+    },
+    /* @__PURE__ */ React7.createElement(
+      "div",
+      {
+        ref: connectModalRef,
+        className: "sh-modal",
+        role: "dialog",
+        "aria-modal": "true",
+        "aria-label": t("connect.title")
+      },
+      /* @__PURE__ */ React7.createElement("h3", { className: "sh-modal-title" }, t("connect.title")),
+      /* @__PURE__ */ React7.createElement("p", { className: "sh-modal-desc" }, t("connect.description")),
+      /* @__PURE__ */ React7.createElement(
+        ConnectionForm,
+        {
+          variant: "modal",
+          url: haUrl,
+          token: haToken,
+          showToken,
+          error: connectError,
+          connecting,
+          onUrlChange: setHaUrl,
+          onTokenChange: setHaToken,
+          onToggleShowToken: () => setShowToken((prev) => !prev),
+          onSubmit: handleConnect,
+          onCancel: closeConnectModal
+        }
+      )
+    )
+  ), loading && !hasSavedConnection ? /* @__PURE__ */ React7.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React7.createElement("p", { className: "sh-muted-text" }, t("auth.loading"))) : !hasSavedConnection ? /* @__PURE__ */ React7.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-card" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-left" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-icon sh-auth-icon--image" }, /* @__PURE__ */ React7.createElement(
     "img",
     {
       src: icon_default,
       alt: "MomAI Smart Home",
-      style: { width: "100%", height: "100%", objectFit: "contain" },
+      className: "sh-auth-icon-img",
       onError: (e) => {
         e.currentTarget.style.display = "none";
       }
     }
-  )), /* @__PURE__ */ React6.createElement("h2", { className: "sh-auth-title" }, "Home Assistant"), /* @__PURE__ */ React6.createElement("p", { className: "sh-auth-sub" }, t("auth.subtitle")), /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feats-grid" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React6.createElement(SvgLight, { size: 14 })), /* @__PURE__ */ React6.createElement("span", null, t("categories.lighting"))), /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React6.createElement(SvgClimate, { size: 14 })), /* @__PURE__ */ React6.createElement("span", null, t("categories.climate"))), /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React6.createElement(SvgLock, { size: 14 })), /* @__PURE__ */ React6.createElement("span", null, t("categories.locks"))), /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React6.createElement(SvgTv, { size: 14 })), /* @__PURE__ */ React6.createElement("span", null, t("categories.media"))))), /* @__PURE__ */ React6.createElement("form", { onSubmit: handleConnect, className: "sh-auth-form" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-input-group" }, /* @__PURE__ */ React6.createElement("label", { className: "sh-auth-label" }, /* @__PURE__ */ React6.createElement(SvgWifi, { size: 13, color: "currentColor" }), t("connect.urlLabelAlt")), /* @__PURE__ */ React6.createElement(
-    "input",
+  )), /* @__PURE__ */ React7.createElement("h2", { className: "sh-auth-title" }, "Home Assistant"), /* @__PURE__ */ React7.createElement("p", { className: "sh-auth-sub" }, t("auth.subtitle")), /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feats-grid" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React7.createElement(SvgLight, { size: 14 })), /* @__PURE__ */ React7.createElement("span", null, t("categories.lighting"))), /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React7.createElement(SvgClimate, { size: 14 })), /* @__PURE__ */ React7.createElement("span", null, t("categories.climate"))), /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React7.createElement(SvgLock, { size: 14 })), /* @__PURE__ */ React7.createElement("span", null, t("categories.locks"))), /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-item" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-auth-feat-icon-box" }, /* @__PURE__ */ React7.createElement(SvgTv, { size: 14 })), /* @__PURE__ */ React7.createElement("span", null, t("categories.media"))))), /* @__PURE__ */ React7.createElement(
+    ConnectionForm,
     {
-      className: "sh-auth-input",
-      type: "url",
-      required: true,
-      placeholder: "http://homeassistant.local:8123",
-      value: haUrl,
-      onChange: (e) => setHaUrl(e.target.value)
+      variant: "auth",
+      url: haUrl,
+      token: haToken,
+      showToken,
+      error: connectError,
+      connecting,
+      onUrlChange: setHaUrl,
+      onTokenChange: setHaToken,
+      onToggleShowToken: () => setShowToken((prev) => !prev),
+      onSubmit: handleConnect
     }
-  )), /* @__PURE__ */ React6.createElement("div", { className: "sh-auth-input-group" }, /* @__PURE__ */ React6.createElement("label", { className: "sh-auth-label" }, /* @__PURE__ */ React6.createElement(SvgLock, { size: 13, color: "currentColor" }), t("connect.tokenLabel")), /* @__PURE__ */ React6.createElement("div", { style: { position: "relative", width: "100%" } }, /* @__PURE__ */ React6.createElement(
-    "input",
-    {
-      className: "sh-auth-input",
-      type: showToken ? "text" : "password",
-      required: true,
-      placeholder: "eyJhbGciOiJIUzI1NiIs...",
-      value: haToken,
-      onChange: (e) => setHaToken(e.target.value),
-      style: { paddingRight: "40px" }
-    }
-  ), /* @__PURE__ */ React6.createElement(
-    "button",
-    {
-      type: "button",
-      onClick: () => setShowToken(!showToken),
-      title: showToken ? t("connect.hideToken") : t("connect.showToken"),
-      style: {
-        position: "absolute",
-        right: "12px",
-        top: "50%",
-        transform: "translateY(-50%)",
-        background: "none",
-        border: "none",
-        color: "currentColor",
-        cursor: "pointer",
-        padding: "4px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center"
-      }
-    },
-    showToken ? /* @__PURE__ */ React6.createElement(SvgEyeOff, { size: 16 }) : /* @__PURE__ */ React6.createElement(SvgEye, { size: 16 })
-  ))), connectError && /* @__PURE__ */ React6.createElement("div", { style: { background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.3)", borderRadius: "10px", padding: "8px 12px", color: "#ef4444", fontSize: "12px", display: "flex", alignItems: "center", gap: "8px" } }, /* @__PURE__ */ React6.createElement(SvgAlert, { size: 15, color: "#ef4444" }), /* @__PURE__ */ React6.createElement("span", null, connectError)), /* @__PURE__ */ React6.createElement("button", { className: "sh-btn-primary", style: { width: "100%", padding: "12px 18px", fontSize: "13.5px", marginTop: "4px" }, type: "submit", disabled: connecting }, connecting ? /* @__PURE__ */ React6.createElement("span", null, t("connect.connecting")) : /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement(SvgPlus, { size: 15, color: "#ffffff" }), /* @__PURE__ */ React6.createElement("span", null, t("connect.connectHA"))))))) : /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement("div", { className: "sh-header" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-header-left" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-logo-icon", style: { overflow: "hidden", padding: 5 } }, /* @__PURE__ */ React6.createElement(
+  ))) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("div", { className: "sh-header" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-header-left" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-logo-icon", style: { overflow: "hidden", padding: 5 } }, /* @__PURE__ */ React7.createElement(
     "img",
     {
       src: icon_default,
       alt: "MomAI Smart Home",
       style: { width: "100%", height: "100%", objectFit: "contain" }
     }
-  )), /* @__PURE__ */ React6.createElement("div", null, /* @__PURE__ */ React6.createElement("h1", { className: "sh-title" }, "MomAI Smart Home"))), /* @__PURE__ */ React6.createElement("div", { className: "sh-actions" }, /* @__PURE__ */ React6.createElement(
+  )), /* @__PURE__ */ React7.createElement("div", null, /* @__PURE__ */ React7.createElement("h1", { className: "sh-title" }, "MomAI Smart Home"))), /* @__PURE__ */ React7.createElement("div", { className: "sh-actions" }, /* @__PURE__ */ React7.createElement(
     "button",
     {
       className: "sh-btn",
@@ -4433,51 +5551,53 @@ function SmartHomePageInner(props) {
       disabled: isSyncing,
       title: t("connect.resync")
     },
-    /* @__PURE__ */ React6.createElement(SvgRefresh, { size: 15 }),
-    /* @__PURE__ */ React6.createElement("span", null, isSyncing ? t("connect.syncing") : t("connect.resync"))
-  ), /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React7.createElement(SvgRefresh, { size: 15 }),
+    /* @__PURE__ */ React7.createElement("span", null, isSyncing ? t("connect.syncing") : t("connect.resync"))
+  ), /* @__PURE__ */ React7.createElement(
     "div",
     {
-      className: `sh-badge ${!isConnected ? "sh-badge-offline" : ""}`,
-      title: !isConnected && connectError ? connectError : void 0
+      className: `sh-badge ${!isConnected ? "sh-badge-offline" : showStale ? "sh-badge-stale" : ""}`,
+      title: !isConnected && connectError ? connectError : void 0,
+      role: "status",
+      "aria-live": "polite"
     },
-    /* @__PURE__ */ React6.createElement("span", { className: "sh-dot" }),
-    /* @__PURE__ */ React6.createElement("span", null, isConnected ? "Home Assistant" : t("status.reconnecting"))
-  ), /* @__PURE__ */ React6.createElement("button", { className: "sh-btn sh-btn-danger", onClick: handleDisconnectAll }, /* @__PURE__ */ React6.createElement(SvgLogout, { size: 15 }), t("connect.disconnect")))), /* @__PURE__ */ React6.createElement(
+    /* @__PURE__ */ React7.createElement("span", { className: "sh-dot" }),
+    /* @__PURE__ */ React7.createElement("span", null, !isConnected ? t("status.reconnecting") : showStale ? t("status.stale") : t("status.connected"))
+  ), /* @__PURE__ */ React7.createElement("button", { type: "button", className: "sh-btn sh-btn-danger", onClick: handleDisconnectAll }, /* @__PURE__ */ React7.createElement(SvgLogout, { size: 15 }), t("connect.disconnect")))), /* @__PURE__ */ React7.createElement(
     "div",
     {
       ref: contentRef,
-      className: `sh-content-inner${!isConnected ? " is-offline" : ""}`,
-      "aria-busy": !isConnected || void 0
+      className: `sh-content-inner${!isConnected ? " is-offline" : ""}${showStale ? " is-stale" : ""}`,
+      "aria-busy": !isConnected || showStale || void 0
     },
-    loading && devices.length === 0 ? /* @__PURE__ */ React6.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React6.createElement("p", { style: { color: "inherit", opacity: 0.7 } }, t("auth.loading"))) : /* @__PURE__ */ React6.createElement(React6.Fragment, null, devices.length > 0 && /* @__PURE__ */ React6.createElement("div", { className: "sh-chips" }, /* @__PURE__ */ React6.createElement(
+    loading && devices.length === 0 ? /* @__PURE__ */ React7.createElement("div", { className: "sh-auth" }, /* @__PURE__ */ React7.createElement("p", { className: "sh-auth-loading-text" }, t("auth.loading"))) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, devices.length > 0 && /* @__PURE__ */ React7.createElement("div", { className: "sh-chips" }, /* @__PURE__ */ React7.createElement(
       "button",
       {
         className: `sh-chip ${activeFilter === "controllable" ? "active" : ""}`,
         onClick: () => setActiveFilter("controllable")
       },
-      /* @__PURE__ */ React6.createElement(SvgZap, { size: 15 }),
-      /* @__PURE__ */ React6.createElement("span", null, t("device.controlable")),
-      /* @__PURE__ */ React6.createElement("span", { style: { opacity: 0.7 } }, "(", controllableCount, ")")
-    ), /* @__PURE__ */ React6.createElement(
+      /* @__PURE__ */ React7.createElement(SvgZap, { size: 15 }),
+      /* @__PURE__ */ React7.createElement("span", null, t("device.controlable")),
+      /* @__PURE__ */ React7.createElement("span", { style: { opacity: 0.7 } }, "(", controllableCount, ")")
+    ), /* @__PURE__ */ React7.createElement(
       "button",
       {
         className: `sh-chip ${activeFilter === "sensors" ? "active" : ""}`,
         onClick: () => setActiveFilter("sensors")
       },
-      /* @__PURE__ */ React6.createElement(SvgSensor, { size: 15 }),
-      /* @__PURE__ */ React6.createElement("span", null, t("device.sensors")),
-      /* @__PURE__ */ React6.createElement("span", { style: { opacity: 0.7 } }, "(", sensorsCount, ")")
-    ), rooms.map((room) => /* @__PURE__ */ React6.createElement(
+      /* @__PURE__ */ React7.createElement(SvgSensor, { size: 15 }),
+      /* @__PURE__ */ React7.createElement("span", null, t("device.sensors")),
+      /* @__PURE__ */ React7.createElement("span", { style: { opacity: 0.7 } }, "(", sensorsCount, ")")
+    ), rooms.map((room) => /* @__PURE__ */ React7.createElement(
       "button",
       {
         key: room,
         className: `sh-chip ${activeFilter === room ? "active" : ""}`,
         onClick: () => setActiveFilter(room)
       },
-      /* @__PURE__ */ React6.createElement(SvgHome, { size: 13 }),
-      /* @__PURE__ */ React6.createElement("span", null, room)
-    ))), filteredDevices.length === 0 ? /* @__PURE__ */ React6.createElement("div", { className: "sh-empty" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-empty-icon" }, /* @__PURE__ */ React6.createElement(SvgHome, { size: 28 })), /* @__PURE__ */ React6.createElement("h3", { style: { fontSize: "17px", fontWeight: 600, margin: "0 0 6px" } }, t("actions.noDevice")), /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "13.5px", opacity: 0.7, maxWidth: "420px", margin: "0 auto", lineHeight: 1.5 } }, t("filter.selectOther"))) : /* @__PURE__ */ React6.createElement("div", { className: "sh-grid" }, filteredDevices.map((device) => {
+      /* @__PURE__ */ React7.createElement(SvgHome, { size: 13 }),
+      /* @__PURE__ */ React7.createElement("span", null, room)
+    ))), filteredDevices.length === 0 ? /* @__PURE__ */ React7.createElement("div", { className: "sh-empty" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-empty-icon" }, /* @__PURE__ */ React7.createElement(SvgHome, { size: 28 })), /* @__PURE__ */ React7.createElement("h3", { className: "sh-empty-title" }, t("actions.noDevice")), /* @__PURE__ */ React7.createElement("p", { className: "sh-empty-desc" }, t("filter.selectOther"))) : /* @__PURE__ */ React7.createElement("div", { className: "sh-grid" }, filteredDevices.map((device) => {
       if (device.domain === "sun" || device.domain === "weather") {
         return null;
       }
@@ -4486,15 +5606,27 @@ function SmartHomePageInner(props) {
       const formatted = formatEntityValue(device.state.value, device.state.unit, device.attributes.deviceClass || device.state.deviceClass);
       const formattedPrimary = formatted.primary.startsWith("device.") ? t(formatted.primary) : formatted.primary;
       const roomOrDomainSub = device.room ? `${device.room} \u2022 ${domainLabel}` : domainLabel;
-      return /* @__PURE__ */ React6.createElement(
+      const deviceError = deviceErrorMessage(device.id);
+      return /* @__PURE__ */ React7.createElement(
         "div",
         {
           key: device.id,
+          role: "button",
+          tabIndex: isConnected ? 0 : -1,
+          "aria-label": `${device.name}, ${roomOrDomainSub}`,
           className: `sh-card ${device.state.on ? "on" : ""} ${device.domain}`,
-          onClick: () => {
-            const opened = openDeviceOverlay(device, devices);
-            if (!opened) {
-              setSelectedDevice(device);
+          onClick: () => openDeviceCardControl(device),
+          onKeyDown: (e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              e.stopPropagation();
+              openDeviceCardControl(device);
+            } else if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") {
+              e.preventDefault();
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              setDeviceMenu({ x: rect.left + 16, y: rect.top + 16, device });
             }
           },
           onContextMenu: (e) => {
@@ -4503,11 +5635,12 @@ function SmartHomePageInner(props) {
             setDeviceMenu({ x: e.clientX, y: e.clientY, device });
           }
         },
-        /* @__PURE__ */ React6.createElement("div", { className: "sh-card-header" }, /* @__PURE__ */ React6.createElement("div", { className: "sh-icon" }, dynamicSvgIcon), CONTROLLABLE_DOMAINS.includes(device.domain) && /* @__PURE__ */ React6.createElement(
+        /* @__PURE__ */ React7.createElement("div", { className: "sh-card-header" }, /* @__PURE__ */ React7.createElement("div", { className: "sh-icon" }, dynamicSvgIcon), CONTROLLABLE_DOMAINS.includes(device.domain) && /* @__PURE__ */ React7.createElement(
           "button",
           {
             type: "button",
             role: "switch",
+            disabled: !isConnected,
             "aria-checked": Boolean(device.state.on),
             "aria-busy": pendingDeviceIds.has(device.id),
             "aria-label": `${device.name}: ${device.state.on ? t("device.on") : t("device.off")}`,
@@ -4521,48 +5654,88 @@ function SmartHomePageInner(props) {
             },
             style: pendingDeviceIds.has(device.id) ? { opacity: 0.7 } : void 0
           },
-          /* @__PURE__ */ React6.createElement("span", { className: "sh-slider" })
+          /* @__PURE__ */ React7.createElement("span", { className: "sh-slider" })
         )),
-        /* @__PURE__ */ React6.createElement("div", { className: "sh-body" }, /* @__PURE__ */ React6.createElement("h3", { className: "sh-name" }, device.name), /* @__PURE__ */ React6.createElement("p", { className: "sh-sub" }, roomOrDomainSub), device.domain === "light" && (device.state.brightness != null || !Array.isArray(device.attributes?.supported_color_modes) || device.attributes.supported_color_modes.some((m) => m !== "onoff")) && (() => {
+        /* @__PURE__ */ React7.createElement("div", { className: "sh-body" }, /* @__PURE__ */ React7.createElement("h3", { className: "sh-name" }, device.name), /* @__PURE__ */ React7.createElement("p", { className: "sh-sub" }, roomOrDomainSub), deviceError && /* @__PURE__ */ React7.createElement("p", { className: "sh-card-error", role: "alert" }, deviceError), device.domain === "light" && (device.state.brightness != null || !Array.isArray(device.attributes?.supported_color_modes) || device.attributes.supported_color_modes.some((m) => m !== "onoff")) && (() => {
           const brightnessPct = device.state.brightness ?? 100;
-          return /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement("div", { style: { display: "flex", justifyContent: "space-between", fontSize: "11px", color: device.state.on ? "#38bdf8" : "rgb(var(--text-muted, 160 165 175))", fontWeight: 600, marginTop: "10px" } }, /* @__PURE__ */ React6.createElement("span", null, t("control.brightness")), /* @__PURE__ */ React6.createElement("span", null, brightnessPct, "%")), /* @__PURE__ */ React6.createElement(
+          return /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement("div", { className: `sh-bar-label ${device.state.on ? "is-on" : ""}` }, /* @__PURE__ */ React7.createElement("span", null, t("control.brightness")), /* @__PURE__ */ React7.createElement("span", null, brightnessPct, "%")), /* @__PURE__ */ React7.createElement(
             "div",
             {
               className: `sh-bar ${!device.state.on ? "sh-bar--off" : ""}`,
+              role: "slider",
+              tabIndex: isConnected ? 0 : -1,
+              "aria-label": `${device.name}: ${t("control.brightness")}`,
+              "aria-valuemin": 0,
+              "aria-valuemax": 100,
+              "aria-valuenow": brightnessPct,
+              "aria-valuetext": `${brightnessPct}%`,
+              "aria-disabled": !isConnected || void 0,
               onClick: (e) => {
                 e.stopPropagation();
+                if (!isConnected) return;
                 void setBrightness(device, brightnessPct > 50 ? 25 : 75);
+              },
+              onKeyDown: (e) => {
+                if (e.target !== e.currentTarget) return;
+                let next = null;
+                if (e.key === "ArrowRight" || e.key === "ArrowUp") next = Math.min(100, brightnessPct + 5);
+                else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = Math.max(0, brightnessPct - 5);
+                else if (e.key === "Home") next = 0;
+                else if (e.key === "End") next = 100;
+                else if (e.key === "Enter" || e.key === " ") next = brightnessPct > 50 ? 25 : 75;
+                if (next === null) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (isConnected) void setBrightness(device, next);
               }
             },
-            /* @__PURE__ */ React6.createElement(
+            /* @__PURE__ */ React7.createElement(
               "div",
               {
-                className: "sh-fill",
-                style: {
-                  width: `${brightnessPct}%`,
-                  ...device.state.on ? {} : { background: "rgb(var(--text-muted, 160 165 175))", opacity: 0.35 }
-                }
+                className: `sh-fill${device.state.on ? "" : " sh-fill--off"}`,
+                style: { width: `${brightnessPct}%` }
               }
             )
           ));
-        })(), device.domain === "climate" && /* @__PURE__ */ React6.createElement("div", { className: "sh-temp" }, /* @__PURE__ */ React6.createElement("button", { className: "sh-temp-btn", onClick: (e) => {
-          e.stopPropagation();
-          adjustTemp(device, -1);
-        } }, "-"), /* @__PURE__ */ React6.createElement("span", { style: { fontSize: "17px", fontWeight: 700, color: "#38bdf8" } }, device.state.targetTemperature || device.state.temperature || "--", "\xB0C"), /* @__PURE__ */ React6.createElement("button", { className: "sh-temp-btn", onClick: (e) => {
-          e.stopPropagation();
-          adjustTemp(device, 1);
-        } }, "+"), device.state.temperature != null && /* @__PURE__ */ React6.createElement("span", { style: { fontSize: "12px", color: "#94a3b8" } }, t("device.current"), ": ", device.state.temperature, "\xB0")), device.domain === "sensor" && /* @__PURE__ */ React6.createElement("div", { style: { marginTop: "8px" } }, /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "15px", color: "#38bdf8", fontWeight: 700, margin: 0 } }, formattedPrimary), formatted.secondary && /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "11px", color: "#94a3b8", margin: "2px 0 0", display: "flex", alignItems: "center", gap: "4px" } }, /* @__PURE__ */ React6.createElement(SvgClock, { size: 11 }), " ", formatted.secondary)), device.domain === "cover" && /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "12px", color: "#94a3b8", marginTop: "8px" } }, device.state.isOpen ? t("device.open") : t("device.closed"), device.state.position != null ? ` (${device.state.position}%)` : ""), device.domain === "lock" && /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "13px", color: device.state.locked ? "#34d399" : "#f87171", fontWeight: 600, marginTop: "8px", display: "flex", alignItems: "center", gap: "6px" } }, device.state.locked ? /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement(SvgLock, { size: 13, color: "#34d399" }), " ", t("device.trancado")) : /* @__PURE__ */ React6.createElement(React6.Fragment, null, /* @__PURE__ */ React6.createElement(SvgUnlock, { size: 13, color: "#f87171" }), " ", t("device.destrancado"))), device.domain === "media_player" && device.state.mediaTitle && /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "12px", color: "#38bdf8", marginTop: "8px", display: "flex", alignItems: "center", gap: "6px" } }, /* @__PURE__ */ React6.createElement(SvgPlay, { size: 11, color: "#38bdf8" }), " ", device.state.mediaTitle), device.domain === "binary_sensor" && /* @__PURE__ */ React6.createElement("p", { style: { fontSize: "13px", color: device.state.on ? "#f87171" : "#94a3b8", fontWeight: 600, marginTop: "8px" } }, device.state.on ? t("device.active") : t("device.inactive")))
+        })(), device.domain === "climate" && /* @__PURE__ */ React7.createElement("div", { className: "sh-temp" }, /* @__PURE__ */ React7.createElement(
+          "button",
+          {
+            type: "button",
+            className: "sh-temp-btn",
+            disabled: !isConnected || pendingClimateIds.has(device.id),
+            "aria-label": `${t("control.temperature")} -1`,
+            onClick: (e) => {
+              e.stopPropagation();
+              void adjustTemp(device, -1);
+            }
+          },
+          "-"
+        ), /* @__PURE__ */ React7.createElement("span", { className: "sh-temp-value" }, device.state.targetTemperature || device.state.temperature || "--", "\xB0C"), /* @__PURE__ */ React7.createElement(
+          "button",
+          {
+            type: "button",
+            className: "sh-temp-btn",
+            disabled: !isConnected || pendingClimateIds.has(device.id),
+            "aria-label": `${t("control.temperature")} +1`,
+            onClick: (e) => {
+              e.stopPropagation();
+              void adjustTemp(device, 1);
+            }
+          },
+          "+"
+        ), device.state.temperature != null && /* @__PURE__ */ React7.createElement("span", { className: "sh-temp-current" }, t("device.current"), ": ", device.state.temperature, "\xB0")), device.domain === "sensor" && /* @__PURE__ */ React7.createElement("div", { className: "sh-sensor-value-wrap" }, /* @__PURE__ */ React7.createElement("p", { className: "sh-sensor-value" }, formattedPrimary), formatted.secondary && /* @__PURE__ */ React7.createElement("p", { className: "sh-sensor-secondary" }, /* @__PURE__ */ React7.createElement(SvgClock, { size: 11 }), " ", formatted.secondary)), device.domain === "cover" && /* @__PURE__ */ React7.createElement("p", { className: "sh-cover-state" }, device.state.isOpen ? t("device.open") : t("device.closed"), device.state.position != null ? ` (${device.state.position}%)` : ""), device.domain === "lock" && /* @__PURE__ */ React7.createElement("p", { className: `sh-lock-state ${device.state.locked ? "is-locked" : "is-unlocked"}` }, device.state.locked ? /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement(SvgLock, { size: 13 }), " ", t("device.locked")) : /* @__PURE__ */ React7.createElement(React7.Fragment, null, /* @__PURE__ */ React7.createElement(SvgUnlock, { size: 13 }), " ", t("device.unlocked"))), device.domain === "media_player" && device.state.mediaTitle && /* @__PURE__ */ React7.createElement("p", { className: "sh-media-title" }, /* @__PURE__ */ React7.createElement(SvgPlay, { size: 11 }), " ", device.state.mediaTitle), device.domain === "binary_sensor" && /* @__PURE__ */ React7.createElement("p", { className: `sh-binary-state ${device.state.on ? "is-on" : "is-off"}` }, device.state.on ? t("device.active") : t("device.inactive")))
       );
-    })), /* @__PURE__ */ React6.createElement("div", { className: "sh-widgets-grid" }, /* @__PURE__ */ React6.createElement(LiveClockWidget, { activeDevicesCount: activeDevicesTotal, totalDevicesCount: devices.length }), sunDevice && /* @__PURE__ */ React6.createElement(SunWidget, { device: sunDevice }), weatherDevice && /* @__PURE__ */ React6.createElement(WeatherWidget, { device: weatherDevice })))
-  )), selectedDevice && /* @__PURE__ */ React6.createElement(
+    })), /* @__PURE__ */ React7.createElement("div", { className: "sh-widgets-grid" }, /* @__PURE__ */ React7.createElement(LiveClockWidget, { activeDevicesCount: activeDevicesTotal, totalDevicesCount: devices.length }), sunDevice && /* @__PURE__ */ React7.createElement(SunWidget, { device: sunDevice }), weatherDevice && /* @__PURE__ */ React7.createElement(WeatherWidget, { device: weatherDevice })))
+  )), selectedDevice && /* @__PURE__ */ React7.createElement(
     DeviceControlModal,
     {
       device: selectedDevice,
       allDevices: devices,
+      isOnline: isConnected,
       onClose: () => setSelectedDevice(null),
       onToggle: applyLocalDeviceState
     }
-  ), deviceMenu && /* @__PURE__ */ React6.createElement(
+  ), deviceMenu && /* @__PURE__ */ React7.createElement(
     ContextMenu,
     {
       x: deviceMenu.x,
@@ -4572,16 +5745,19 @@ function SmartHomePageInner(props) {
         {
           id: "open",
           label: t("contextMenu.openControl"),
+          disabled: !isConnected,
           onClick: () => {
-            const opened = openDeviceOverlay(deviceMenu.device, devices);
-            if (!opened) setSelectedDevice(deviceMenu.device);
+            openDeviceCardControl(deviceMenu.device);
           }
         },
         ...CONTROLLABLE_DOMAINS.includes(deviceMenu.device.domain) ? [
           {
             id: "toggle",
             label: deviceMenu.device.state.on ? t("contextMenu.turnOff") : t("contextMenu.turnOn"),
-            onClick: () => toggleDevice(deviceMenu.device)
+            disabled: !isConnected,
+            onClick: () => {
+              void toggleDevice(deviceMenu.device);
+            }
           }
         ] : [],
         {
@@ -4590,7 +5766,8 @@ function SmartHomePageInner(props) {
           onClick: () => {
             try {
               void navigator.clipboard?.writeText?.(deviceMenu.device.name);
-            } catch {
+            } catch (err) {
+              console.warn("[SmartHome] clipboard_copy_failed", err);
             }
           }
         },
@@ -4600,7 +5777,8 @@ function SmartHomePageInner(props) {
           onClick: () => {
             try {
               void navigator.clipboard?.writeText?.(deviceMenu.device.id);
-            } catch {
+            } catch (err) {
+              console.warn("[SmartHome] clipboard_copy_failed", err);
             }
           }
         }
@@ -4609,7 +5787,7 @@ function SmartHomePageInner(props) {
   ));
 }
 function SmartHomePage(props) {
-  return /* @__PURE__ */ React6.createElement(SmartHomeI18nProvider, null, /* @__PURE__ */ React6.createElement(SmartHomePageInner, { ...props }));
+  return /* @__PURE__ */ React7.createElement(SmartHomeI18nProvider, null, /* @__PURE__ */ React7.createElement(SmartHomePageInner, { ...props }));
 }
 export {
   SmartHomePageInner,

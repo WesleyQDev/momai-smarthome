@@ -33,11 +33,72 @@ var require_constants = __commonJS({
     function storageBaseDir() {
       return process.env.MOMAI_EXTENSION_STORAGE_DIR || process.env.MOMAI_NODE_CORE_DATA_DIR || process.env.MOMAI_DATA_DIR || fallbackDataDir();
     }
+    var HA_DEFAULT_URL = "http://homeassistant.local:8123";
+    function isPrivateOrLocalHost(hostname) {
+      let host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+      if (!host) return false;
+      if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+      if (host.includes(":")) {
+        if (host === "::1") return true;
+        if (/^f[cd][0-9a-f]{2}:/.test(host) || /^fe[89ab][0-9a-f]:/.test(host)) return true;
+        const mapped = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+        if (mapped) return isPrivateOrLocalHost(mapped[1]);
+        return false;
+      }
+      const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (ipv4) {
+        const octets = ipv4.slice(1).map(Number);
+        if (octets.some((o) => o < 0 || o > 255)) return false;
+        const [a, b] = octets;
+        if (a === 127) return true;
+        if (a === 10) return true;
+        if (a === 172 && b >= 16 && b <= 31) return true;
+        if (a === 192 && b === 168) return true;
+        if (a === 169 && b === 254) return true;
+        return false;
+      }
+      if (!host.includes(".")) return true;
+      return false;
+    }
+    function normalizeBaseUrl(input) {
+      const raw = typeof input === "string" ? input.trim() : "";
+      if (!raw) {
+        throw new Error("URL do Home Assistant inv\xE1lida: informe uma URL http:// ou https://.");
+      }
+      let parsed;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new Error(`URL do Home Assistant inv\xE1lida: ${raw}`);
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("A URL do Home Assistant deve usar http:// ou https://.");
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error("A URL do Home Assistant n\xE3o pode conter credenciais (usu\xE1rio/senha).");
+      }
+      if (parsed.search || parsed.hash || raw.includes("?") || raw.includes("#")) {
+        throw new Error("A URL do Home Assistant n\xE3o pode conter query string ou fragmento (#).");
+      }
+      if (!parsed.hostname) {
+        throw new Error("URL do Home Assistant inv\xE1lida: host ausente.");
+      }
+      if (parsed.protocol === "http:" && !isPrivateOrLocalHost(parsed.hostname)) {
+        throw new Error(
+          `Conex\xE3o sem TLS n\xE3o permitida para o host p\xFAblico ${parsed.hostname}. Use https:// para Home Assistant remoto (http:// s\xF3 \xE9 aceito em loopback, IP privado ou host .local).`
+        );
+      }
+      let pathname = parsed.pathname.replace(/\/+$/, "");
+      if (pathname === "/") pathname = "";
+      return `${parsed.protocol}//${parsed.host}${pathname}`;
+    }
     module2.exports = {
       get ENCRYPTION_KEY_PATH() {
         return process.env.ENCRYPTION_KEY_PATH || path2.join(storageBaseDir(), ".encryption-key");
       },
-      HA_DEFAULT_URL: "http://homeassistant.local:8123",
+      HA_DEFAULT_URL,
+      normalizeBaseUrl,
+      isPrivateOrLocalHost,
       ENCRYPTION_ALGORITHM: "aes-256-gcm",
       IV_LENGTH: 12,
       AUTH_TAG_LENGTH: 16
@@ -87,6 +148,16 @@ var require_ipc_storage = __commonJS({
           }
         });
       }
+      function abortAll(reason) {
+        const entries = Array.from(pending.values());
+        pending.clear();
+        const err = reason instanceof Error ? reason : codedError("storage_aborted", reason ? String(reason) : "storage IPC aborted");
+        for (const entry of entries) {
+          clearTimeout(entry.timer);
+          entry.reject(err);
+        }
+        return entries.length;
+      }
       function area(prefix, methods) {
         return Object.fromEntries(methods.map((name) => [name, (...args) => call(prefix + "." + name, args)]));
       }
@@ -107,7 +178,8 @@ var require_ipc_storage = __commonJS({
           migrate: storageMethods.migrate
         },
         collections: area("collections", ["insert", "list", "count", "search", "remove", "clear", "upsert", "upsertMany"]),
-        sessionFiles: area("sessionFiles", ["write", "read", "list", "remove"])
+        sessionFiles: area("sessionFiles", ["write", "read", "list", "remove"]),
+        abortAll
       };
     }
     module2.exports = {
@@ -125,6 +197,9 @@ var require_sdk_backend = __commonJS({
     var LAST_CREDENTIALS_KEY = "smarthome_last_credentials";
     var LEGACY_IMPORT_KEY = "smarthome_legacy_imported";
     var ENTITIES_COLLECTION = "cached_entities";
+    function errorMessage(err) {
+      return err && err.message ? err.message : String(err);
+    }
     function defaultDataDir() {
       return process.env.MOMAI_EXTENSION_STORAGE_DIR || process.env.MOMAI_NODE_CORE_DATA_DIR || process.env.MOMAI_DATA_DIR || path2.join(__dirname, "..", "data");
     }
@@ -198,7 +273,7 @@ var require_sdk_backend = __commonJS({
           try {
             if (typeof process.send === "function") process.send(msg);
           } catch (err) {
-            console.warn("[sdk-backend] IPC send error:", err && err.message ? err.message : err);
+            console.warn("[sdk-backend] IPC send error:", errorMessage(err));
           }
         },
         onResponse: (fn) => {
@@ -212,45 +287,111 @@ var require_sdk_backend = __commonJS({
       try {
         if (typeof storageResponseListener === "function") storageResponseListener(msg);
       } catch (err) {
-        console.warn("[sdk-backend] Erro ao rotear storage-response:", err);
+        console.warn("[sdk-backend] Erro ao rotear storage-response:", errorMessage(err));
       }
     }
     var memoryFallback = null;
+    var syntheticBridges = /* @__PURE__ */ new WeakMap();
+    function isTestContext() {
+      if (process.env.NODE_ENV === "test") return true;
+      if (process.env.MOMAI_SMARTHOME_ALLOW_MEMORY_BRIDGE === "1") return true;
+      const entry = process.argv[1] ? path2.basename(process.argv[1]) : "";
+      return /(^|[._-])test([._-]|$)/i.test(entry) || /test-runner/i.test(entry);
+    }
     function resolveBridge2(explicitMomai) {
       const usable = explicitMomai && explicitMomai.storage && typeof explicitMomai.storage.get === "function" && typeof explicitMomai.storage.set === "function";
       if (usable && explicitMomai.collections) return explicitMomai;
       if (usable) {
-        const memoryCollections = createMemoryBridge().collections;
-        return { storage: explicitMomai.storage, collections: memoryCollections };
+        let cached = syntheticBridges.get(explicitMomai);
+        if (!cached) {
+          const memory = createMemoryBridge();
+          cached = { storage: explicitMomai.storage, collections: memory.collections };
+          syntheticBridges.set(explicitMomai, cached);
+          console.warn("[sdk-backend] momai.storage sem collections; usando collections sint\xE9ticas em mem\xF3ria para esta inst\xE2ncia");
+        }
+        return cached;
       }
       if (typeof process.send === "function") return getWorkerBridge2();
+      if (!isTestContext()) {
+        throw new Error(
+          "Nenhum bridge de storage MomAI dispon\xEDvel (momai.storage ou IPC do worker ausente); recusando fallback silencioso para mem\xF3ria"
+        );
+      }
       if (!memoryFallback) memoryFallback = createMemoryBridge();
       return memoryFallback;
     }
-    async function importLegacyState({ bridge } = {}) {
+    async function importLegacyState({ bridge, encrypt } = {}) {
+      if (!bridge || !bridge.storage) {
+        throw new Error("importLegacyState requer um bridge com storage");
+      }
       const store = bridge.storage;
+      let imported;
       try {
-        if (await store.get(LEGACY_IMPORT_KEY)) return { imported: false, reason: "already" };
-      } catch {
-        return { imported: false, reason: "unavailable" };
+        imported = await store.get(LEGACY_IMPORT_KEY);
+      } catch (err) {
+        console.error("[sdk-backend] Erro ao ler flag de importa\xE7\xE3o legada:", errorMessage(err));
+        throw err;
+      }
+      if (imported) return { imported: false, reason: "already" };
+      let existing;
+      try {
+        existing = await store.get(LAST_CREDENTIALS_KEY);
+      } catch (err) {
+        console.error("[sdk-backend] Erro ao verificar last_credentials no storage:", errorMessage(err));
+        throw err;
       }
       let importedCredentials = false;
-      try {
-        const existing = await store.get(LAST_CREDENTIALS_KEY);
-        if (!existing) {
-          const credsPath = legacyCredentialsPath();
-          if (fs2.existsSync(credsPath)) {
-            await store.set(LAST_CREDENTIALS_KEY, JSON.parse(fs2.readFileSync(credsPath, "utf8")));
+      const credsPath = legacyCredentialsPath();
+      if (!existing) {
+        let raw = null;
+        try {
+          if (fs2.existsSync(credsPath)) raw = fs2.readFileSync(credsPath, "utf8");
+        } catch (err) {
+          console.warn("[sdk-backend] Erro ao ler last_credentials.json legado:", errorMessage(err));
+        }
+        if (raw) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (err) {
+            console.error("[sdk-backend] last_credentials.json legado inv\xE1lido:", errorMessage(err));
+          }
+          if (parsed && typeof parsed === "object") {
+            let value = parsed;
+            if (typeof encrypt === "function") {
+              try {
+                value = encrypt(parsed);
+              } catch (err) {
+                console.error("[sdk-backend] Erro ao criptografar credencial legada:", errorMessage(err));
+                throw err;
+              }
+            }
+            try {
+              await store.set(LAST_CREDENTIALS_KEY, value);
+            } catch (err) {
+              console.error("[sdk-backend] Erro ao salvar credencial legada no storage:", errorMessage(err));
+              throw err;
+            }
             importedCredentials = true;
+            try {
+              fs2.unlinkSync(credsPath);
+            } catch (err) {
+              console.warn("[sdk-backend] Falha ao remover last_credentials.json legado:", errorMessage(err));
+            }
           }
         }
-      } catch {
-        importedCredentials = false;
+      } else {
+        try {
+          if (fs2.existsSync(credsPath)) fs2.unlinkSync(credsPath);
+        } catch (err) {
+          console.warn("[sdk-backend] Falha ao remover last_credentials.json legado:", errorMessage(err));
+        }
       }
       try {
         await store.set(LEGACY_IMPORT_KEY, true);
-      } catch {
-        return { imported: false, reason: "unavailable" };
+      } catch (err) {
+        console.error("[sdk-backend] Erro ao salvar flag de importa\xE7\xE3o legada:", errorMessage(err));
+        throw err;
       }
       return { imported: importedCredentials };
     }
@@ -263,6 +404,7 @@ var require_sdk_backend = __commonJS({
       getWorkerBridge: getWorkerBridge2,
       routeStorageResponse: routeStorageResponse2,
       resolveBridge: resolveBridge2,
+      isTestContext,
       importLegacyState,
       legacyCredentialsPath
     };
@@ -286,6 +428,26 @@ var require_tokenManager = __commonJS({
       legacyCredentialsPath
     } = require_sdk_backend();
     var ENCRYPTION_KEY_STORAGE_KEY = "smarthome_encryption_key";
+    var CONNECTION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+    var FORBIDDEN_IDS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+    function errorMessage(err) {
+      return err && err.message ? err.message : String(err);
+    }
+    function isForbiddenId(id) {
+      return typeof id !== "string" || FORBIDDEN_IDS.has(id.toLowerCase());
+    }
+    function validateConnectionId(id) {
+      if (isForbiddenId(id)) {
+        throw new Error(`Id de conex\xE3o inv\xE1lido ou reservado: ${String(id)}`);
+      }
+      if (!CONNECTION_ID_PATTERN.test(id)) {
+        throw new Error(`Id de conex\xE3o cont\xE9m caracteres inv\xE1lidos: ${String(id)}`);
+      }
+      return id;
+    }
+    function isValidConnectionId(id) {
+      return !isForbiddenId(id) && CONNECTION_ID_PATTERN.test(id);
+    }
     function resolveLegacyKey() {
       const env = process.env.MOMAI_SMARTHOME_LEGACY_KEY;
       if (env && String(env).trim()) return String(env).trim();
@@ -295,7 +457,8 @@ var require_tokenManager = __commonJS({
           const content = fs2.readFileSync(file, "utf8").trim();
           if (content) return content;
         }
-      } catch {
+      } catch (err) {
+        console.warn("[TokenManager] Erro ao ler arquivo de chave legada:", errorMessage(err));
       }
       return null;
     }
@@ -304,7 +467,9 @@ var require_tokenManager = __commonJS({
         this._attachedBridge = null;
         this.encryptionSecret = "";
         this._legacyDone = false;
+        this._legacyPromise = null;
         this._keyPromise = null;
+        this._connectionsMutex = Promise.resolve();
         if (bridge && bridge.storage) this._attachedBridge = bridge;
         this.encryptionSecret = process.env.ENCRYPTION_KEY || "";
       }
@@ -313,20 +478,43 @@ var require_tokenManager = __commonJS({
           this._attachedBridge = bridge;
           this.encryptionSecret = process.env.ENCRYPTION_KEY || "";
           this._keyPromise = null;
+          this._legacyPromise = null;
+          this._legacyDone = false;
         }
         return this;
+      }
+      // Serializes every read-modify-write of the connections map. The chain is
+      // kept alive after errors so a failed mutation does not block later ones.
+      _withConnectionsLock(fn) {
+        const run = this._connectionsMutex.then(fn, fn);
+        this._connectionsMutex = run.then(() => {
+        }, () => {
+        });
+        return run;
       }
       async _store() {
         const bridge = this._attachedBridge || resolveBridge2();
         await this._ensureKey();
-        if (!this._legacyDone) {
-          this._legacyDone = true;
-          try {
-            await importLegacyState({ bridge });
-          } catch {
-          }
-        }
+        await this._ensureLegacyImported(bridge);
         return bridge;
+      }
+      async _ensureLegacyImported(bridge) {
+        if (this._legacyDone) return;
+        if (!this._legacyPromise) {
+          this._legacyPromise = importLegacyState({
+            bridge,
+            encrypt: (data) => this.encrypt(data)
+          }).then((result) => {
+            this._legacyDone = true;
+            this._legacyPromise = null;
+            return result;
+          }, (err) => {
+            this._legacyPromise = null;
+            console.error("[TokenManager] Falha ao importar estado legado:", errorMessage(err));
+            throw err;
+          });
+        }
+        await this._legacyPromise;
       }
       async _ensureKey() {
         if (this.encryptionSecret) return this.encryptionSecret;
@@ -338,41 +526,76 @@ var require_tokenManager = __commonJS({
         }
         return this._keyPromise;
       }
+      // Persist a key and confirm the write with a read-back before it is ever
+      // used. A failed or unconfirmed write must propagate instead of leaving an
+      // ephemeral key only in memory.
+      async _persistKey(bridge, key) {
+        try {
+          await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, key);
+        } catch (err) {
+          console.error("[TokenManager] Falha ao persistir chave de criptografia:", errorMessage(err));
+          throw err;
+        }
+        let confirmed;
+        try {
+          confirmed = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+        } catch (err) {
+          console.error("[TokenManager] Falha ao confirmar chave de criptografia ap\xF3s escrita:", errorMessage(err));
+          throw err;
+        }
+        if (confirmed !== key) {
+          const err = new Error("Chave de criptografia n\xE3o confirmada ap\xF3s escrita no storage");
+          console.error("[TokenManager]", err.message);
+          throw err;
+        }
+      }
       // Resolution order: env override -> host store -> one-time migration from a
       // legacy .encryption-key file -> newly generated key stored in the host
       // store. The extension never writes the key to disk anymore.
+      //
+      // A storage read error is fail-closed: never treat it as "key missing" and
+      // never generate/overwrite a key in that case.
       async _resolveKey() {
         const bridge = this._attachedBridge || resolveBridge2();
+        let stored;
         try {
-          const stored = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
-          if (typeof stored === "string" && stored.trim()) {
-            this.encryptionSecret = stored.trim();
-            return this.encryptionSecret;
+          stored = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao ler chave de criptografia do storage:", errorMessage(err));
+          throw err;
+        }
+        if (stored !== null && stored !== void 0) {
+          if (typeof stored === "string") {
+            const trimmed = stored.trim();
+            if (trimmed) {
+              this.encryptionSecret = trimmed;
+              return trimmed;
+            }
+          } else {
+            const err = new Error("Chave de criptografia armazenada em formato inv\xE1lido");
+            console.error("[TokenManager]", err.message);
+            throw err;
           }
-        } catch {
         }
         for (const keyPath of this._legacyKeyPaths()) {
+          let existing = null;
           try {
             if (fs2.existsSync(keyPath)) {
-              const existing = fs2.readFileSync(keyPath, "utf8").trim();
-              if (existing) {
-                this.encryptionSecret = existing;
-                try {
-                  await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, existing);
-                } catch {
-                }
-                return existing;
-              }
+              existing = fs2.readFileSync(keyPath, "utf8").trim();
             }
-          } catch {
+          } catch (err) {
+            console.warn("[TokenManager] Erro ao ler chave de criptografia legada:", keyPath, errorMessage(err));
+            continue;
+          }
+          if (existing) {
+            await this._persistKey(bridge, existing);
+            this.encryptionSecret = existing;
+            return existing;
           }
         }
         const key = crypto.randomBytes(32).toString("hex");
+        await this._persistKey(bridge, key);
         this.encryptionSecret = key;
-        try {
-          await bridge.storage.set(ENCRYPTION_KEY_STORAGE_KEY, key);
-        } catch {
-        }
         return key;
       }
       _legacyKeyPaths() {
@@ -413,74 +636,144 @@ var require_tokenManager = __commonJS({
       }
       async _readConnections() {
         const bridge = await this._store();
+        let raw;
         try {
-          return await bridge.storage.get(CONNECTIONS_KEY) || {};
-        } catch {
-          return {};
+          raw = await bridge.storage.get(CONNECTIONS_KEY);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao ler conex\xF5es do storage:", errorMessage(err));
+          throw err;
         }
+        if (raw === null || raw === void 0) return {};
+        if (typeof raw !== "object" || Array.isArray(raw)) {
+          const err = new Error("Formato inv\xE1lido para o mapa de conex\xF5es no storage");
+          console.error("[TokenManager]", err.message);
+          throw err;
+        }
+        const map = {};
+        for (const key of Object.keys(raw)) {
+          if (!isValidConnectionId(key)) {
+            console.warn("[TokenManager] Ignorando id de conex\xE3o inv\xE1lido no storage:", String(key));
+            continue;
+          }
+          const row = raw[key];
+          if (row && typeof row === "object") {
+            map[key] = row;
+          }
+        }
+        return map;
       }
       async _writeConnections(map) {
         const bridge = await this._store();
-        await bridge.storage.set(CONNECTIONS_KEY, map);
+        try {
+          await bridge.storage.set(CONNECTIONS_KEY, map);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao salvar conex\xF5es no storage:", errorMessage(err));
+          throw err;
+        }
       }
       async saveConnection(id, providerType, config, name, email) {
-        const map = await this._readConnections();
-        map[id] = {
-          id,
-          provider_type: providerType,
-          name,
-          user_email: email,
-          config: this.encrypt(config),
-          auto_connect: 1,
-          updated_at: (/* @__PURE__ */ new Date()).toISOString()
-        };
-        await this._writeConnections(map);
+        validateConnectionId(id);
+        await this._withConnectionsLock(async () => {
+          const map = await this._readConnections();
+          map[id] = {
+            id,
+            provider_type: providerType,
+            name,
+            user_email: email,
+            config: this.encrypt(config),
+            auto_connect: 1,
+            updated_at: (/* @__PURE__ */ new Date()).toISOString()
+          };
+          await this._writeConnections(map);
+        });
       }
       async getLastCredentials() {
         const bridge = await this._store();
+        let stored;
         try {
-          const stored = await bridge.storage.get(LAST_CREDENTIALS_KEY);
-          if (stored) return stored;
-        } catch {
+          stored = await bridge.storage.get(LAST_CREDENTIALS_KEY);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao ler last_credentials do storage:", errorMessage(err));
+          throw err;
         }
-        try {
-          const imported = await bridge.storage.get(LEGACY_IMPORT_KEY);
-          if (!imported) {
-            const credsPath = legacyCredentialsPath();
-            if (fs2.existsSync(credsPath)) {
-              return JSON.parse(fs2.readFileSync(credsPath, "utf8"));
-            }
+        if (stored) {
+          const { config: creds, migrated } = this._configFromRecord(stored, "last_credentials");
+          if (!creds) {
+            console.error("[TokenManager] Falha ao descriptografar last_credentials armazenado; ignorando registro");
+            return null;
           }
-        } catch {
+          if (migrated) {
+            await this.setLastCredentials(creds);
+          }
+          return creds;
+        }
+        let imported;
+        try {
+          imported = await bridge.storage.get(LEGACY_IMPORT_KEY);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao ler flag de importa\xE7\xE3o legada:", errorMessage(err));
+          throw err;
+        }
+        if (!imported) {
+          const credsPath = legacyCredentialsPath();
+          try {
+            if (fs2.existsSync(credsPath)) {
+              const parsed = JSON.parse(fs2.readFileSync(credsPath, "utf8"));
+              if (parsed && typeof parsed === "object" && (parsed.url || parsed.token)) {
+                await this.setLastCredentials(parsed);
+                try {
+                  fs2.unlinkSync(credsPath);
+                } catch (unlinkErr) {
+                  console.warn("[TokenManager] Falha ao remover last_credentials.json legado:", errorMessage(unlinkErr));
+                }
+                return parsed;
+              }
+            }
+          } catch (err) {
+            console.warn("[TokenManager] Erro ao ler last_credentials.json legado:", errorMessage(err));
+          }
         }
         return null;
       }
       async setLastCredentials(creds) {
         const bridge = await this._store();
-        await bridge.storage.set(LAST_CREDENTIALS_KEY, creds);
+        const value = creds === null || creds === void 0 ? null : this.encrypt(creds);
+        try {
+          await bridge.storage.set(LAST_CREDENTIALS_KEY, value);
+        } catch (err) {
+          console.error("[TokenManager] Erro ao salvar last_credentials no storage:", errorMessage(err));
+          throw err;
+        }
       }
       async clearLastCredentials() {
         const bridge = await this._store();
         try {
           await bridge.storage.set(LAST_CREDENTIALS_KEY, null);
-        } catch {
+        } catch (err) {
+          console.error("[TokenManager] Erro ao limpar last_credentials no storage:", errorMessage(err));
+          throw err;
         }
         try {
           const credsPath = legacyCredentialsPath();
           if (fs2.existsSync(credsPath)) fs2.unlinkSync(credsPath);
-        } catch {
+        } catch (err) {
+          console.warn("[TokenManager] Falha ao remover last_credentials.json legado:", errorMessage(err));
         }
       }
-      _configFromRecord(storedConfig) {
+      _configFromRecord(storedConfig, contextLabel = "") {
         let payload = storedConfig;
         if (typeof payload === "string") {
           try {
             payload = JSON.parse(payload);
-          } catch {
+          } catch (parseErr) {
             if (payload.includes("http") || payload.includes("token")) {
               try {
                 return { config: JSON.parse(payload), migrated: true };
-              } catch {
+              } catch (innerErr) {
+                console.warn(
+                  `[TokenManager] Config legada em texto inv\xE1lida${contextLabel ? ` (${contextLabel})` : ""}:`,
+                  errorMessage(innerErr)
+                );
               }
             }
             return { config: null, migrated: false };
@@ -489,21 +782,32 @@ var require_tokenManager = __commonJS({
         if (payload && payload.encryptedData && payload.iv && payload.authTag) {
           try {
             return { config: this.decrypt(payload), migrated: false };
-          } catch {
+          } catch (decryptErr) {
             for (const kPath of this._legacyKeyPaths()) {
               try {
-                if (fs2.existsSync(kPath)) {
-                  const fileKey = fs2.readFileSync(kPath, "utf8").trim();
-                  if (fileKey) return { config: this.decrypt(payload, fileKey), migrated: true };
-                }
-              } catch {
+                if (!fs2.existsSync(kPath)) continue;
+              } catch (fsErr) {
+                console.warn("[TokenManager] Erro ao verificar chave legada:", kPath, errorMessage(fsErr));
+                continue;
+              }
+              let fileKey = "";
+              try {
+                fileKey = fs2.readFileSync(kPath, "utf8").trim();
+              } catch (readErr) {
+                console.warn("[TokenManager] Erro ao ler chave legada:", kPath, errorMessage(readErr));
+                continue;
+              }
+              if (!fileKey) continue;
+              try {
+                return { config: this.decrypt(payload, fileKey), migrated: true };
+              } catch (wrongKeyErr) {
               }
             }
             const legacyKey = resolveLegacyKey();
             if (legacyKey) {
               try {
                 return { config: this.decrypt(payload, legacyKey), migrated: true };
-              } catch {
+              } catch (wrongLegacyKeyErr) {
               }
             }
             return { config: null, migrated: false };
@@ -515,45 +819,43 @@ var require_tokenManager = __commonJS({
         return { config: null, migrated: false };
       }
       async getConnection(id) {
+        validateConnectionId(id);
         const map = await this._readConnections();
+        if (!Object.prototype.hasOwnProperty.call(map, id)) return null;
         const row = map[id];
         if (!row) return null;
-        const { config, migrated } = this._configFromRecord(row.config);
+        const { config, migrated } = this._configFromRecord(row.config, id);
         let resolved = config;
         let needsWrite = migrated;
         if (!resolved) {
           try {
-            const storedKey = await (await this._store()).storage.get(ENCRYPTION_KEY_STORAGE_KEY);
+            const bridge = await this._store();
+            const storedKey = await bridge.storage.get(ENCRYPTION_KEY_STORAGE_KEY);
             if (typeof storedKey === "string" && storedKey.trim() && storedKey.trim() !== this.encryptionSecret) {
               this.encryptionSecret = storedKey.trim();
-              const retry = this._configFromRecord(row.config);
+              const retry = this._configFromRecord(row.config, id);
               if (retry.config) {
                 resolved = retry.config;
                 needsWrite = retry.migrated;
               }
             }
-          } catch {
+          } catch (err) {
+            console.error(`[TokenManager] Erro ao recarregar chave para conex\xE3o ${id}:`, errorMessage(err));
+            throw err;
           }
         }
         if (!resolved) {
-          const lastCreds = await this.getLastCredentials();
-          if (lastCreds && lastCreds.url && lastCreds.token) {
-            resolved = { url: lastCreds.url, token: lastCreds.token };
-            needsWrite = true;
-          } else {
-            console.error("[TokenManager] Erro ao descriptografar config da conex\xE3o", id);
-            return null;
-          }
+          console.error("[TokenManager] Falha ao descriptografar config da conex\xE3o; ignorando conex\xE3o:", id);
+          return null;
         }
         if (needsWrite) {
-          try {
+          await this._withConnectionsLock(async () => {
             const fresh = await this._readConnections();
-            if (fresh[id]) {
+            if (Object.prototype.hasOwnProperty.call(fresh, id) && fresh[id]) {
               fresh[id] = { ...fresh[id], config: this.encrypt(resolved), updated_at: (/* @__PURE__ */ new Date()).toISOString() };
               await this._writeConnections(fresh);
             }
-          } catch {
-          }
+          });
         }
         return {
           id: row.id,
@@ -567,7 +869,7 @@ var require_tokenManager = __commonJS({
       }
       async listConnections() {
         const map = await this._readConnections();
-        return Object.values(map).filter((row) => row && row.auto_connect !== 0).sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""))).map((row) => ({
+        return Object.values(map).filter((row) => row && row.auto_connect !== 0 && isValidConnectionId(row.id)).sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""))).map((row) => ({
           id: row.id,
           provider_type: row.provider_type,
           name: row.name,
@@ -578,54 +880,83 @@ var require_tokenManager = __commonJS({
       }
       async getLastConnection() {
         const map = await this._readConnections();
-        const rows = Object.values(map);
+        const rows = Object.values(map).filter((row) => row && isValidConnectionId(row.id));
         if (rows.length === 0) return null;
         rows.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
         return this.getConnection(rows[0].id);
       }
       async deactivateAllConnections() {
-        const map = await this._readConnections();
-        for (const row of Object.values(map)) {
-          if (row) row.auto_connect = 0;
-        }
-        await this._writeConnections(map);
+        await this._withConnectionsLock(async () => {
+          const map = await this._readConnections();
+          for (const row of Object.values(map)) {
+            if (row) row.auto_connect = 0;
+          }
+          await this._writeConnections(map);
+        });
         const bridge = await this._store();
+        if (!bridge.collections || typeof bridge.collections.clear !== "function") {
+          console.warn("[TokenManager] Bridge sem collections.clear; cache de entidades n\xE3o foi limpo");
+          return;
+        }
         try {
           await bridge.collections.clear(ENTITIES_COLLECTION, { olderThanMs: -1 });
-        } catch {
+        } catch (err) {
+          console.error("[TokenManager] Erro ao limpar cache de entidades:", errorMessage(err));
+          throw err;
+        }
+      }
+      async _deleteEntityRows(bridge, connectionId) {
+        const collections = bridge.collections;
+        if (!collections || typeof collections.list !== "function" || typeof collections.remove !== "function") {
+          throw new Error("Bridge de storage n\xE3o suporta collections.list/remove");
+        }
+        for (; ; ) {
+          let rows;
+          try {
+            rows = await collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500 });
+          } catch (err) {
+            console.error(`[TokenManager] Erro ao listar cache de entidades (${connectionId}):`, errorMessage(err));
+            throw err;
+          }
+          if (!rows || rows.length === 0) break;
+          for (const row of rows) {
+            try {
+              await collections.remove(ENTITIES_COLLECTION, row._rowId);
+            } catch (err) {
+              console.error(
+                `[TokenManager] Erro ao remover entidade em cache (${connectionId}, row ${row && row._rowId}):`,
+                errorMessage(err)
+              );
+              throw err;
+            }
+          }
         }
       }
       async removeConnection(id) {
-        const map = await this._readConnections();
-        delete map[id];
-        await this._writeConnections(map);
+        validateConnectionId(id);
+        await this._withConnectionsLock(async () => {
+          const map = await this._readConnections();
+          delete map[id];
+          await this._writeConnections(map);
+        });
         const bridge = await this._store();
-        try {
-          const rows = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: id }, limit: 500 });
-          for (const row of rows) {
-            try {
-              await bridge.collections.remove(ENTITIES_COLLECTION, row._rowId);
-            } catch {
-            }
-          }
-        } catch {
+        if (!bridge.collections) {
+          console.warn(`[TokenManager] Bridge sem collections; cache da conex\xE3o ${id} n\xE3o foi limpo`);
+          return;
         }
+        await this._deleteEntityRows(bridge, id);
       }
       async cacheEntities(connectionId, entities) {
+        validateConnectionId(connectionId);
         const bridge = await this._store();
-        try {
-          const existing = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500 });
-          for (const row of existing) {
-            try {
-              await bridge.collections.remove(ENTITIES_COLLECTION, row._rowId);
-            } catch {
-            }
-          }
-        } catch {
+        await this._deleteEntityRows(bridge, connectionId);
+        const collections = bridge.collections;
+        if (!collections || typeof collections.insert !== "function") {
+          throw new Error("Bridge de storage n\xE3o suporta collections.insert");
         }
         for (const e of entities || []) {
           try {
-            await bridge.collections.insert(ENTITIES_COLLECTION, {
+            await collections.insert(ENTITIES_COLLECTION, {
               connection_id: connectionId,
               entity_id: e.id,
               name: e.name,
@@ -636,11 +967,17 @@ var require_tokenManager = __commonJS({
               attributes: e.attributes || {},
               online: e.online ? 1 : 0
             });
-          } catch {
+          } catch (err) {
+            console.error(
+              `[TokenManager] Erro ao inserir entidade em cache (${connectionId}, ${e && e.id}):`,
+              errorMessage(err)
+            );
+            throw err;
           }
         }
       }
       async getCachedEntities(connectionId) {
+        validateConnectionId(connectionId);
         const bridge = await this._store();
         const out = [];
         let offset = 0;
@@ -648,8 +985,9 @@ var require_tokenManager = __commonJS({
           let rows = [];
           try {
             rows = await bridge.collections.list(ENTITIES_COLLECTION, { where: { connection_id: connectionId }, limit: 500, offset });
-          } catch {
-            break;
+          } catch (err) {
+            console.error(`[TokenManager] Erro ao ler cache de entidades (${connectionId}):`, errorMessage(err));
+            throw err;
           }
           if (!rows || rows.length === 0) break;
           for (const r of rows) {
@@ -678,16 +1016,18 @@ var require_tokenManager = __commonJS({
 // src/auth/haAuth.ts
 var require_haAuth = __commonJS({
   "src/auth/haAuth.ts"(exports2, module2) {
+    var { HA_DEFAULT_URL, normalizeBaseUrl } = require_constants();
     var HomeAssistantAuth = class {
       constructor(options = {}) {
         this.url = "";
         this.token = "";
-        this.url = options.url || process.env.HA_URL || "http://homeassistant.local:8123";
+        const initialUrl = options.url || process.env.HA_URL || HA_DEFAULT_URL;
+        this.url = normalizeBaseUrl(initialUrl);
         this.token = options.token || process.env.HA_TOKEN || "";
       }
       setCredentials(url, token) {
-        this.url = url;
-        this.token = token;
+        this.url = url ? normalizeBaseUrl(url) : "";
+        this.token = token ? String(token) : "";
       }
       getUrl() {
         return this.url;
@@ -708,8 +1048,10 @@ var require_provider = __commonJS({
       constructor(config = {}) {
         super();
         this.config = config;
+        this.type = config.type || "generic";
         this.connected = false;
         this.name = "generic";
+        this.lastError = null;
       }
       async connect() {
         throw new Error("connect() must be implemented by subclass");
@@ -717,8 +1059,11 @@ var require_provider = __commonJS({
       async disconnect() {
         throw new Error("disconnect() must be implemented by subclass");
       }
-      async listDevices() {
+      async listDevices(providerType) {
         throw new Error("listDevices() must be implemented by subclass");
+      }
+      async getDeviceState(deviceId, providerType) {
+        throw new Error("getDeviceState() must be implemented by subclass");
       }
       async turnOn(deviceId, params = {}) {
         throw new Error("turnOn() must be implemented by subclass");
@@ -726,8 +1071,23 @@ var require_provider = __commonJS({
       async turnOff(deviceId, params = {}) {
         throw new Error("turnOff() must be implemented by subclass");
       }
+      async toggle(deviceId) {
+        return { success: false, error: "toggle() n\xE3o suportado por este provider" };
+      }
+      async sendRemoteCommand(deviceId, command, extra = {}) {
+        return { success: false, error: "sendRemoteCommand() n\xE3o suportado por este provider" };
+      }
+      async controlMedia(deviceId, action, value) {
+        return { success: false, error: "controlMedia() n\xE3o suportado por este provider" };
+      }
+      async setClimate(deviceId, temperature, hvacMode) {
+        return { success: false, error: "setClimate() n\xE3o suportado por este provider" };
+      }
+      async callService(domain, service, data = {}) {
+        throw new Error("callService() must be implemented by subclass");
+      }
       getStatus() {
-        return { connected: this.connected, name: this.name };
+        return { connected: this.connected, name: this.name, type: this.type, lastError: this.lastError };
       }
     };
     module2.exports = BaseProvider;
@@ -740,6 +1100,7 @@ var require_homeAssistant = __commonJS({
     var https = require("https");
     var http = require("http");
     var BaseProvider = require_provider();
+    var { HA_DEFAULT_URL, normalizeBaseUrl } = require_constants();
     var WebSocket;
     try {
       WebSocket = require("ws");
@@ -757,15 +1118,31 @@ var require_homeAssistant = __commonJS({
       climate: { name: "Climate", icon: "thermostat", services: ["set_temperature", "set_hvac_mode"] },
       sensor: { name: "Sensor", icon: "sensor", services: [] },
       binary_sensor: { name: "Binary Sensor", icon: "motion", services: [] },
-      media_player: { name: "Media Player", icon: "tv", services: ["turn_on", "turn_off", "volume_set"] },
+      media_player: {
+        name: "Media Player",
+        icon: "tv",
+        services: [
+          "turn_on",
+          "turn_off",
+          "volume_set",
+          "volume_mute",
+          "media_play",
+          "media_pause",
+          "media_stop",
+          "media_next_track",
+          "media_previous_track",
+          "play_media",
+          "select_source"
+        ]
+      },
       camera: { name: "Camera", icon: "camera", services: ["turn_on", "turn_off"] },
-      vacuum: { name: "Vacuum", icon: "vacuum", services: ["start", "stop", "return_to_base"] },
+      vacuum: { name: "Vacuum", icon: "vacuum", services: ["start", "stop", "return_to_base", "turn_on", "turn_off"] },
       scene: { name: "Scene", icon: "palette", services: ["turn_on"] },
       automation: { name: "Automation", icon: "autorenew", services: ["turn_on", "turn_off", "toggle"] },
-      alarm_control_panel: { name: "Alarm", icon: "security", services: ["alarm_arm_away", "alarm_arm_home", "alarm_disarm"] },
+      alarm_control_panel: { name: "Alarm", icon: "security", services: ["alarm_arm_home", "alarm_arm_away", "alarm_disarm"] },
       sun: { name: "Sun", icon: "sun", services: [] },
       weather: { name: "Weather", icon: "cloud-sun", services: [] },
-      remote: { name: "Remote", icon: "remote", services: ["turn_on", "turn_off"] }
+      remote: { name: "Remote", icon: "remote", services: ["turn_on", "turn_off", "send_command"] }
     };
     var EXCLUDED_DOMAINS = /* @__PURE__ */ new Set([
       "update",
@@ -794,10 +1171,75 @@ var require_homeAssistant = __commonJS({
     ]);
     var REQUEST_TIMEOUT_MS = 4e3;
     var SERVICE_TIMEOUT_MS = 1e4;
-    var STATE_GUARD_MS = 5e3;
+    var STATE_GUARD_MS = 15e3;
     var TRANSIENT_RETRY_DELAY_MS = 150;
     var TRANSIENT_ERRORS_BEFORE_DISCONNECT = 10;
     var DISCONNECT_PROBE_DELAY_MS = 5e3;
+    var WS_RECONNECT_BASE_MS = 1e3;
+    var WS_RECONNECT_MAX_MS = 6e4;
+    var WS_HANDSHAKE_TIMEOUT_MS = 1e4;
+    var WS_PING_INTERVAL_MS = 25e3;
+    var WS_PONG_TIMEOUT_MS = 1e4;
+    var REST_POLL_INTERVAL_MS = 3e4;
+    var NEGATIVE_SOURCE_TTL_MS = 6e4;
+    var SOURCE_CONFIRM_TIMEOUT_MS = 2500;
+    var SOURCE_POLL_INTERVAL_MS = 300;
+    var REMOTE_COMMAND_DEADLINE_MS = 1e4;
+    var HA_AUTH_MESSAGE = "Token do Home Assistant inv\xE1lido ou expirado (HTTP 401 Unauthorized)";
+    var RELEVANT_STATE_FIELDS = {
+      light: ["on", "brightness", "colorTemp", "colorTempKelvin", "rgbColor", "hexColor"],
+      climate: ["on", "temperature", "targetTemperature", "hvacMode"],
+      cover: ["on", "isOpen", "position"],
+      media_player: ["on", "volume", "isMuted", "source", "isPlaying", "mediaTitle"],
+      lock: ["on", "locked"],
+      vacuum: ["on"],
+      switch: ["on"],
+      fan: ["on"],
+      automation: ["on"],
+      remote: ["on"],
+      scene: ["on"],
+      alarm_control_panel: ["on", "alarmState"]
+    };
+    function mapDomainOn(domain, rawState) {
+      const value = String(rawState || "").toLowerCase().trim();
+      switch (domain) {
+        case "light":
+        case "switch":
+        case "fan":
+        case "automation":
+        case "remote":
+        case "binary_sensor":
+          return value === "on";
+        case "cover":
+          return value === "open" || value === "opening";
+        case "lock":
+          return value === "unlocked" || value === "unlocking";
+        case "climate":
+          return value !== "" && value !== "off" && value !== "unavailable" && value !== "unknown";
+        case "media_player":
+          return ["playing", "paused", "on", "buffering", "idle"].includes(value);
+        case "vacuum":
+          return value === "cleaning" || value === "returning" || value === "on";
+        case "alarm_control_panel":
+          return value.startsWith("armed_") || value === "armed" || value === "triggered";
+        case "camera":
+          return value === "streaming" || value === "recording" || value === "on";
+        case "sensor":
+        case "sun":
+        case "weather":
+        case "scene":
+        default:
+          return false;
+      }
+    }
+    function normalizeSourceValue(value) {
+      return String(value || "").toLowerCase().trim().replace(/\s+/g, " ");
+    }
+    function cloneStateValue(value) {
+      if (Array.isArray(value)) return value.slice();
+      if (value && typeof value === "object") return { ...value };
+      return value;
+    }
     var COLOR_NAME_TO_RGB = {
       vermelho: [255, 0, 0],
       red: [255, 0, 0],
@@ -848,24 +1290,43 @@ var require_homeAssistant = __commonJS({
     var HomeAssistantProvider = class extends BaseProvider {
       constructor(config = {}) {
         super(config);
+        this.type = "homeassistant";
         this.name = "Home Assistant";
-        this.url = config.url || process.env.HA_URL || "http://homeassistant.local:8123";
+        const rawUrl = config.url || process.env.HA_URL || HA_DEFAULT_URL;
+        this.url = normalizeBaseUrl(rawUrl);
         this.token = config.token || process.env.HA_TOKEN || "";
         this.cachedDevices = /* @__PURE__ */ new Map();
         this.lastError = null;
         this._lastConnectAttempt = 0;
+        this._warnTimestamps = /* @__PURE__ */ new Map();
         this.ws = null;
         this.wsConnected = false;
         this.wsReconnectTimer = null;
         this.wsMessageId = 0;
+        this._wsReconnectAttempts = 0;
+        this._wsAuthFailed = false;
+        this._wsHandshakeTimer = null;
+        this._wsPingTimer = null;
+        this._wsPongTimer = null;
+        this._restPollTimer = null;
         this._isDisconnecting = false;
         this._transientErrCount = 0;
         this._disconnectCheckTimer = null;
+        this._epoch = 0;
+        this._activeRequests = /* @__PURE__ */ new Set();
         this._areaByEntity = /* @__PURE__ */ new Map();
         this._areasAttempted = false;
         this._wsPending = /* @__PURE__ */ new Map();
-        this._noSourceEntities = /* @__PURE__ */ new Set();
+        this._noSourceEntities = /* @__PURE__ */ new Map();
         this._deviceCommandState = /* @__PURE__ */ new Map();
+      }
+      _warnThrottled(key, message, detail, intervalMs = 6e4) {
+        const now = Date.now();
+        const last = this._warnTimestamps.get(key) || 0;
+        if (now - last < intervalMs) return;
+        this._warnTimestamps.set(key, now);
+        if (detail !== void 0) console.warn(message, detail);
+        else console.warn(message);
       }
       async _wsRequest(type, timeoutMs = 5e3) {
         return new Promise((resolve, reject) => {
@@ -926,50 +1387,140 @@ var require_homeAssistant = __commonJS({
           this._areasAttempted = true;
         } catch (err) {
           this._areasAttempted = false;
-          console.warn("[HAProvider] N\xE3o foi poss\xEDvel carregar os c\xF4modos:", err?.message || err);
+          this._warnThrottled("area_registry", "[HAProvider] N\xE3o foi poss\xEDvel carregar os c\xF4modos:", err?.message || err);
         }
       }
       // Confirms an input switch by reading the media_player's `source` attribute.
       // Returns true (confirmed), false (state changed to something else) or null
       // (cannot verify: no source attribute, no connection, or probe failure).
-      async _confirmSource(entityId, candidates) {
-        if (this._noSourceEntities.has(entityId)) return null;
-        const probe = await this.getDeviceState(entityId);
-        if (!probe) return null;
-        if (probe.state?.source == null) {
-          this._noSourceEntities.add(entityId);
-          return null;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 700));
-        const state = await this.getDeviceState(entityId);
-        const current = String(state?.state?.source || "").toLowerCase().trim();
-        if (!current) return null;
-        return candidates.some((candidate) => {
-          const wanted = String(candidate || "").toLowerCase().trim();
-          if (!wanted) return false;
-          return current === wanted || current.includes(wanted) || wanted.includes(current);
+      _withTimeout(promise, ms, message = "Tempo limite ao comunicar com o Home Assistant") {
+        const timeoutMs = Math.max(1, Number(ms) || 1);
+        return new Promise((resolve, reject) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            const err = new Error(message);
+            err.code = "ha_timeout";
+            reject(err);
+          }, timeoutMs);
+          if (timer.unref) timer.unref();
+          Promise.resolve(promise).then(
+            (value) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              resolve(value);
+            },
+            (err) => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              reject(err);
+            }
+          );
         });
+      }
+      async _confirmSource(entityId, candidates, timeoutMs = SOURCE_CONFIRM_TIMEOUT_MS) {
+        const negativeUntil = this._noSourceEntities.get(entityId);
+        if (negativeUntil && Date.now() < negativeUntil) return null;
+        if (negativeUntil) this._noSourceEntities.delete(entityId);
+        const deadline = Date.now() + Math.max(0, Number(timeoutMs) || SOURCE_CONFIRM_TIMEOUT_MS);
+        const check = async () => {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return null;
+          let probe;
+          try {
+            probe = await this._withTimeout(
+              this.getDeviceState(entityId, Math.min(REQUEST_TIMEOUT_MS, remaining)),
+              remaining,
+              "Tempo limite ao confirmar fonte do media_player"
+            );
+          } catch {
+            return null;
+          }
+          if (!probe) return null;
+          if (probe.state?.source == null) {
+            this._noSourceEntities.set(entityId, Date.now() + NEGATIVE_SOURCE_TTL_MS);
+            return null;
+          }
+          const current = normalizeSourceValue(probe.state.source);
+          if (!current) return null;
+          return candidates.some((candidate) => {
+            const wanted = normalizeSourceValue(candidate);
+            return Boolean(wanted) && current === wanted;
+          });
+        };
+        let verdict = await check();
+        if (verdict !== false) return verdict;
+        while (Date.now() < deadline) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) break;
+          await new Promise((resolve) => {
+            const timer = setTimeout(resolve, Math.min(SOURCE_POLL_INTERVAL_MS, remaining));
+            if (timer.unref) timer.unref();
+          });
+          if (Date.now() >= deadline) break;
+          verdict = await check();
+          if (verdict !== false) return verdict;
+        }
+        return false;
+      }
+      _joinBasePath(urlPath) {
+        const base = new URL(this.url);
+        const basePath = base.pathname.replace(/\/+$/, "");
+        const suffix = urlPath.startsWith("/") ? urlPath : `/${urlPath}`;
+        return new URL(`${base.origin}${basePath}${suffix}`);
       }
       _getWsUrl() {
         try {
           const parsed = new URL(this.url);
           const protocol = parsed.protocol === "https:" ? "wss:" : "ws:";
-          return `${protocol}//${parsed.host}/api/websocket`;
+          const pathname = parsed.pathname.replace(/\/+$/, "");
+          return `${protocol}//${parsed.host}${pathname}/api/websocket`;
         } catch {
           return null;
         }
       }
+      _clearWsTimers() {
+        if (this._wsHandshakeTimer) {
+          clearTimeout(this._wsHandshakeTimer);
+          this._wsHandshakeTimer = null;
+        }
+        if (this._wsPingTimer) {
+          clearInterval(this._wsPingTimer);
+          this._wsPingTimer = null;
+        }
+        if (this._wsPongTimer) {
+          clearTimeout(this._wsPongTimer);
+          this._wsPongTimer = null;
+        }
+      }
       _connectWebSocket() {
         if (!WebSocket) {
-          console.warn("[HAProvider] WebSocket n\xE3o dispon\xEDvel no ambiente.");
+          this._warnThrottled("ws_unavailable", "[HAProvider] WebSocket n\xE3o dispon\xEDvel no ambiente.");
           return;
         }
+        if (this._isDisconnecting || this._wsAuthFailed) return;
         const wsUrl = this._getWsUrl();
         if (!wsUrl || !this.token) return;
+        const epoch = this._epoch;
         this._closeWebSocket(false);
+        this.wsConnected = false;
+        this._clearWsTimers();
         try {
           const ws = new WebSocket(wsUrl);
           this.ws = ws;
+          this.wsConnected = false;
+          this._wsHandshakeTimer = setTimeout(() => {
+            if (this.ws !== ws || epoch !== this._epoch) return;
+            this._warnThrottled("ws_handshake", "[HAProvider] Tempo limite no handshake do WebSocket; reconectando...");
+            this._closeWebSocket(true);
+            if (!this._isDisconnecting && !this._wsAuthFailed && epoch === this._epoch) {
+              this._scheduleWsReconnect();
+            }
+          }, WS_HANDSHAKE_TIMEOUT_MS);
+          if (this._wsHandshakeTimer.unref) this._wsHandshakeTimer.unref();
           const on = (event, listener) => {
             if (typeof ws.on === "function") {
               ws.on(event, listener);
@@ -981,53 +1532,128 @@ var require_homeAssistant = __commonJS({
             }
           };
           on("error", (err) => {
-            if (this.ws !== ws) {
-              return;
-            }
+            if (this.ws !== ws || epoch !== this._epoch) return;
             const rawMsg = err && (err.error?.message || err.message) || (typeof err === "string" ? err : "");
             const msg = String(rawMsg || err || "");
             const isAbort = msg.includes("closed before it was established") || msg.includes("closed before the connection was established") || msg.includes("was closed before");
             if (!isAbort) {
-              console.warn("[HAProvider] Erro no WebSocket:", msg || "[object ErrorEvent]");
+              this._warnThrottled("ws_error", "[HAProvider] Erro no WebSocket:", msg || "[object ErrorEvent]", 3e4);
             }
           });
           on("open", () => {
+            if (this.ws !== ws || epoch !== this._epoch) return;
           });
           on("message", (raw) => {
+            if (this.ws !== ws || epoch !== this._epoch) return;
             try {
               const data = typeof raw === "string" ? raw : raw?.data || raw.toString();
               const msg = JSON.parse(data);
-              this._handleWsMessage(msg);
+              this._handleWsMessage(msg, ws);
             } catch (err) {
-              console.warn("[HAProvider] Erro ao processar mensagem do WebSocket:", err.message);
+              this._warnThrottled("ws_message", "[HAProvider] Erro ao processar mensagem do WebSocket:", err.message, 3e4);
             }
           });
           on("close", () => {
-            if (this.ws !== ws) {
-              return;
-            }
+            if (this.ws !== ws || epoch !== this._epoch) return;
+            this._clearWsTimers();
             this.wsConnected = false;
-            if (!this._isDisconnecting && this.token && this.url) {
+            if (!this._isDisconnecting && !this._wsAuthFailed && this.token && this.url && epoch === this._epoch) {
+              this._startRestPolling();
               this._scheduleWsReconnect();
             }
           });
+          if (typeof ws.ping === "function") {
+            on("pong", () => {
+              if (this.ws !== ws || epoch !== this._epoch) return;
+              if (this._wsPongTimer) {
+                clearTimeout(this._wsPongTimer);
+                this._wsPongTimer = null;
+              }
+            });
+            this._wsPingTimer = setInterval(() => {
+              if (this.ws !== ws || epoch !== this._epoch || !this.wsConnected) return;
+              if (this._wsPongTimer) return;
+              try {
+                ws.ping();
+              } catch {
+                this._closeWebSocket(true);
+                if (!this._isDisconnecting && !this._wsAuthFailed) this._scheduleWsReconnect();
+                return;
+              }
+              this._wsPongTimer = setTimeout(() => {
+                if (this.ws !== ws || epoch !== this._epoch) return;
+                this._warnThrottled("ws_pong", "[HAProvider] Sem pong do WebSocket; encerrando socket inativo...");
+                this._closeWebSocket(true);
+                if (!this._isDisconnecting && !this._wsAuthFailed && epoch === this._epoch) {
+                  this._scheduleWsReconnect();
+                }
+              }, WS_PONG_TIMEOUT_MS);
+              if (this._wsPongTimer.unref) this._wsPongTimer.unref();
+            }, WS_PING_INTERVAL_MS);
+            if (this._wsPingTimer.unref) this._wsPingTimer.unref();
+          }
         } catch (err) {
-          console.warn("[HAProvider] Erro ao instanciar WebSocket:", err.message);
-          if (!this._isDisconnecting && this.token && this.url) {
+          this._warnThrottled("ws_create", "[HAProvider] Erro ao instanciar WebSocket:", err.message);
+          if (!this._isDisconnecting && !this._wsAuthFailed && this.token && this.url && epoch === this._epoch) {
             this._scheduleWsReconnect();
           }
         }
       }
       _setConnected(connected, error = null) {
-        const changed = this.connected !== connected || error && this.lastError !== error;
+        const wasConnected = this.connected;
+        const changed = wasConnected !== connected || connected && Boolean(error) && this.lastError !== error;
         this.connected = connected;
-        if (connected) this.lastError = null;
+        if (connected) {
+          this.lastError = null;
+        }
         if (error) this.lastError = error;
         if (changed) {
           try {
             this.emit("connection_changed", { connected, error: this.lastError });
           } catch (e) {
           }
+        }
+      }
+      // Central auth failure: mark disconnected exactly once and stop reconnect /
+      // polling loops until credentials change or connect() is called again.
+      _markAuthFailure(message = HA_AUTH_MESSAGE) {
+        if (this._isDisconnecting) return;
+        this._epoch++;
+        this._transientErrCount = 0;
+        this._wsAuthFailed = true;
+        this._stopRestPolling();
+        this._closeWebSocket(true);
+        if (this.connected) {
+          this._setConnected(false, message);
+        } else if (this.lastError !== message) {
+          this.lastError = message;
+        }
+      }
+      _isTransientFailureError(err) {
+        if (!err) return false;
+        if (err.code === "ha_timeout" || err.code === "ha_network") return true;
+        if (this._isTransientSocketError(err)) return true;
+        const msg = String(err.message || "").toLowerCase();
+        return msg.includes("timeout") || msg.includes("tempo limite") || msg.includes("econn");
+      }
+      _handleRequestFailure(err) {
+        if (!err || typeof err !== "object") return;
+        if (err.__haHandled) return;
+        try {
+          err.__haHandled = true;
+        } catch {
+        }
+        const code = err.code;
+        if (code === "ha_auth" || err.status === 401 || String(err.message || "").includes("HTTP 401")) {
+          this._markAuthFailure(HA_AUTH_MESSAGE);
+          return;
+        }
+        if (code === "ha_forbidden" || err.status === 403 || String(err.message || "").includes("HTTP 403")) {
+          this._warnThrottled("ha_forbidden", "[HAProvider] Acesso negado pelo Home Assistant (HTTP 403):", err.message || err);
+          return;
+        }
+        if (this._isTransientFailureError(err) && this.connected) {
+          this._handleTransientFailure(err);
         }
       }
       getStatus() {
@@ -1044,8 +1670,12 @@ var require_homeAssistant = __commonJS({
       // provider conectado na primeira falha, agenda um probe de recuperação e só
       // marca desconectado quando as falhas consecutivas persistem.
       _handleTransientFailure(err) {
+        if (!this.connected) {
+          this._transientErrCount = 0;
+          return;
+        }
         this._transientErrCount++;
-        if (this.connected && this._transientErrCount < TRANSIENT_ERRORS_BEFORE_DISCONNECT) {
+        if (this._transientErrCount < TRANSIENT_ERRORS_BEFORE_DISCONNECT) {
           if (this.lastError !== err?.message) this.lastError = err?.message || "Falha ao comunicar com o Home Assistant";
           this._scheduleDisconnectProbe();
           return;
@@ -1055,11 +1685,13 @@ var require_homeAssistant = __commonJS({
       }
       _scheduleDisconnectProbe() {
         if (this._disconnectCheckTimer) clearTimeout(this._disconnectCheckTimer);
+        const epoch = this._epoch;
         this._disconnectCheckTimer = setTimeout(async () => {
           this._disconnectCheckTimer = null;
-          if (!this.connected || this._isDisconnecting || !this.url || !this.token) return;
+          if (!this.connected || this._isDisconnecting || !this.url || !this.token || epoch !== this._epoch) return;
           try {
             await this._get("/api/config");
+            if (epoch !== this._epoch) return;
             this._transientErrCount = 0;
             if (this.lastError) {
               this.lastError = null;
@@ -1069,20 +1701,51 @@ var require_homeAssistant = __commonJS({
               }
             }
           } catch (err) {
-            if (err?.code === "ha_auth" || err?.message && err.message.includes("401")) {
-              this._transientErrCount = 0;
-              this._setConnected(false, "Token do Home Assistant inv\xE1lido ou expirado (HTTP 401 Unauthorized)");
-              return;
-            }
-            this._handleTransientFailure(err);
+            if (epoch !== this._epoch) return;
+            if (!err?.__haHandled) this._handleRequestFailure(err);
           }
         }, DISCONNECT_PROBE_DELAY_MS);
         if (this._disconnectCheckTimer && typeof this._disconnectCheckTimer.unref === "function") {
           this._disconnectCheckTimer.unref();
         }
       }
-      _handleWsMessage(msg) {
+      _shouldDiscoverEntity(entityId) {
+        if (typeof entityId !== "string" || !entityId.includes(".")) return false;
+        if (entityId.startsWith("sensor.backup_")) return false;
+        const domain = entityId.split(".")[0];
+        if (!domain || EXCLUDED_DOMAINS.has(domain)) return false;
+        return Boolean(HA_DOMAINS[domain]);
+      }
+      _sendWsSubscribe(ws) {
+        if (!ws || typeof ws.send !== "function") return;
+        const isOpen = ws.readyState === 1 || WebSocket && ws.readyState === WebSocket.OPEN;
+        if (!isOpen) return;
+        const id = ++this.wsMessageId;
+        const timer = setTimeout(() => {
+          if (this._wsPending.delete(id)) {
+            this._warnThrottled("ws_subscribe", "[HAProvider] Tempo limite ao assinar state_changed no WebSocket.", void 0, 6e4);
+          }
+        }, 5e3);
+        if (timer.unref) timer.unref();
+        this._wsPending.set(id, {
+          resolve: () => {
+          },
+          reject: (err) => {
+            this._warnThrottled("ws_subscribe_err", "[HAProvider] Falha ao assinar state_changed no WebSocket:", err?.message || err, 6e4);
+          },
+          timer
+        });
+        try {
+          ws.send(JSON.stringify({ id, type: "subscribe_events", event_type: "state_changed" }));
+        } catch (err) {
+          clearTimeout(timer);
+          this._wsPending.delete(id);
+          this._warnThrottled("ws_subscribe_err", "[HAProvider] Falha ao enviar subscribe_events:", err?.message || err, 6e4);
+        }
+      }
+      _handleWsMessage(msg, sourceWs = null) {
         if (!msg || typeof msg !== "object") return;
+        if (sourceWs && this.ws !== sourceWs) return;
         if (msg.type === "result" && msg.id && this._wsPending.has(msg.id)) {
           const pending = this._wsPending.get(msg.id);
           clearTimeout(pending.timer);
@@ -1095,42 +1758,46 @@ var require_homeAssistant = __commonJS({
           return;
         }
         if (msg.type === "auth_required") {
-          if (this.ws && (this.ws.readyState === 1 || WebSocket && this.ws.readyState === WebSocket.OPEN)) {
-            this.ws.send(JSON.stringify({ type: "auth", access_token: this.token }));
+          const ws = sourceWs || this.ws;
+          if (ws && (ws.readyState === 1 || WebSocket && ws.readyState === WebSocket.OPEN)) {
+            ws.send(JSON.stringify({ type: "auth", access_token: this.token }));
           }
           return;
         }
         if (msg.type === "auth_ok") {
+          if (sourceWs && this.ws !== sourceWs) return;
           this.wsConnected = true;
-          const subId = ++this.wsMessageId;
-          if (this.ws && (this.ws.readyState === 1 || WebSocket && this.ws.readyState === WebSocket.OPEN)) {
-            this.ws.send(JSON.stringify({
-              id: subId,
-              type: "subscribe_events",
-              event_type: "state_changed"
-            }));
+          this._wsReconnectAttempts = 0;
+          this._wsAuthFailed = false;
+          if (this._wsHandshakeTimer) {
+            clearTimeout(this._wsHandshakeTimer);
+            this._wsHandshakeTimer = null;
           }
+          this._stopRestPolling();
+          this._noSourceEntities.clear();
+          this._sendWsSubscribe(sourceWs || this.ws);
           this._areasAttempted = false;
-          this._loadAreaRegistry().catch(() => {
+          this._loadAreaRegistry().catch((err) => {
+            this._warnThrottled("area_registry", "[HAProvider] Falha ao carregar registros:", err?.message || err);
+          });
+          this._reconcileFromRest().catch((err) => {
+            this._warnThrottled("ws_reconcile", "[HAProvider] Falha ao reconciliar dispositivos:", err?.message || err);
           });
           return;
         }
         if (msg.type === "auth_invalid") {
-          console.warn("[HAProvider] Autentica\xE7\xE3o WebSocket recusada pelo Home Assistant:", msg.message);
           this.wsConnected = false;
           this._rejectPendingWsRequests("Autentica\xE7\xE3o do WebSocket recusada");
-          this._setConnected(false, "Token do Home Assistant inv\xE1lido ou expirado (HTTP 401 Unauthorized)");
+          this._warnThrottled("ws_auth_invalid", "[HAProvider] Autentica\xE7\xE3o WebSocket recusada pelo Home Assistant.", msg.message, 6e4);
+          this._markAuthFailure(HA_AUTH_MESSAGE);
           return;
         }
         if (msg.type === "event" && msg.event && msg.event.event_type === "state_changed") {
           const eventData = msg.event.data;
           if (eventData && eventData.new_state && eventData.entity_id) {
-            const domain = eventData.entity_id.split(".")[0];
-            if (EXCLUDED_DOMAINS.has(domain) || eventData.entity_id.startsWith("sensor.backup_")) {
-              return;
-            }
+            if (!this._shouldDiscoverEntity(eventData.entity_id)) return;
             const normalized = this._normalizeEntity(eventData.new_state);
-            const guard = this._shouldGuardState(normalized.id, normalized.state?.on);
+            const guard = this._shouldGuardState(normalized.id, normalized.state?.on, normalized.state);
             if (guard.guarded) {
               return;
             }
@@ -1141,17 +1808,24 @@ var require_homeAssistant = __commonJS({
       }
       _scheduleWsReconnect() {
         if (this.wsReconnectTimer) clearTimeout(this.wsReconnectTimer);
-        if (this._isDisconnecting || !this.url || !this.token) return;
+        if (this._isDisconnecting || this._wsAuthFailed || !this.url || !this.token) return;
+        const attempt = this._wsReconnectAttempts++;
+        const exp = Math.min(WS_RECONNECT_MAX_MS, WS_RECONNECT_BASE_MS * Math.pow(2, attempt));
+        const delay = Math.max(250, Math.round(exp * (0.5 + Math.random() * 0.5)));
+        this._warnThrottled("ws_reconnect", `[HAProvider] WebSocket desconectado; nova tentativa em ${delay}ms.`, void 0, 3e4);
+        this._startRestPolling();
         this.wsReconnectTimer = setTimeout(() => {
-          if (!this._isDisconnecting && this.url && this.token) {
+          this.wsReconnectTimer = null;
+          if (!this._isDisconnecting && !this._wsAuthFailed && this.url && this.token) {
             this._connectWebSocket();
           }
-        }, 5e3);
+        }, delay);
         if (this.wsReconnectTimer && typeof this.wsReconnectTimer.unref === "function") {
           this.wsReconnectTimer.unref();
         }
       }
       _closeWebSocket(resetConnected = true) {
+        this._clearWsTimers();
         this._rejectPendingWsRequests("WebSocket do Home Assistant foi encerrado");
         if (this.wsReconnectTimer) {
           clearTimeout(this.wsReconnectTimer);
@@ -1186,9 +1860,28 @@ var require_homeAssistant = __commonJS({
           this.wsConnected = false;
         }
       }
+      _startRestPolling() {
+        if (this._restPollTimer) return;
+        if (this._isDisconnecting || this._wsAuthFailed || !this.connected || !this.url || !this.token) return;
+        this._restPollTimer = setInterval(() => {
+          if (this._isDisconnecting || this._wsAuthFailed || !this.connected || this.wsConnected) return;
+          this._reconcileFromRest().catch((err) => {
+            this._warnThrottled("rest_poll", "[HAProvider] Falha no polling REST de fallback:", err?.message || err);
+          });
+        }, REST_POLL_INTERVAL_MS);
+        if (this._restPollTimer && typeof this._restPollTimer.unref === "function") {
+          this._restPollTimer.unref();
+        }
+      }
+      _stopRestPolling() {
+        if (this._restPollTimer) {
+          clearInterval(this._restPollTimer);
+          this._restPollTimer = null;
+        }
+      }
       _isTransientSocketError(err) {
         if (!err) return false;
-        if (err.code === "ha_timeout" || err.code === "ha_auth" || err.code === "ha_http") {
+        if (err.code === "ha_timeout" || err.code === "ha_auth" || err.code === "ha_forbidden" || err.code === "ha_http" || err.code === "ha_disconnected") {
           return false;
         }
         const code = String(err.code || "").toUpperCase();
@@ -1198,7 +1891,13 @@ var require_homeAssistant = __commonJS({
       _requestOnce(method, urlPath, payload, timeoutMs = REQUEST_TIMEOUT_MS) {
         return new Promise((resolve, reject) => {
           let settled = false;
-          const parsedUrl = new URL(urlPath, this.url.replace(/\/$/, ""));
+          let parsedUrl;
+          try {
+            parsedUrl = this._joinBasePath(urlPath);
+          } catch (err) {
+            reject(err);
+            return;
+          }
           const transport = parsedUrl.protocol === "https:" ? https : http;
           const postData = method === "POST" ? JSON.stringify(payload ?? {}) : null;
           const headers = {
@@ -1212,48 +1911,66 @@ var require_homeAssistant = __commonJS({
           } else if (postData !== null) {
             headers["Content-Length"] = Buffer.byteLength(postData);
           }
-          const req = transport.request(
-            parsedUrl.toString(),
-            { method, agent: false, headers },
-            (res) => {
-              let body = "";
-              res.on("data", (chunk) => body += chunk);
-              res.on("end", () => {
-                if (settled) return;
-                settled = true;
-                clearTimeout(timer);
-                const status = res.statusCode ?? 0;
-                if (status >= 200 && status < 300) {
-                  try {
-                    resolve(JSON.parse(body));
-                  } catch {
-                    resolve(null);
+          let req;
+          try {
+            req = transport.request(
+              parsedUrl.toString(),
+              { method, agent: false, headers },
+              (res) => {
+                let body = "";
+                res.on("data", (chunk) => body += chunk);
+                res.on("end", () => {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(timer);
+                  this._activeRequests.delete(req);
+                  const status = res.statusCode ?? 0;
+                  if (status >= 200 && status < 300) {
+                    try {
+                      resolve(JSON.parse(body));
+                    } catch {
+                      resolve(null);
+                    }
+                  } else if (status === 401) {
+                    const err = new Error(HA_AUTH_MESSAGE);
+                    err.code = "ha_auth";
+                    err.status = 401;
+                    reject(err);
+                  } else if (status === 403) {
+                    const err = new Error(`Acesso negado pelo Home Assistant (HTTP 403): ${body.slice(0, 120)}`);
+                    err.code = "ha_forbidden";
+                    err.status = 403;
+                    reject(err);
+                  } else {
+                    const err = new Error(`HA API error ${status}: ${body.slice(0, 120)}`);
+                    err.code = "ha_http";
+                    err.status = status;
+                    reject(err);
                   }
-                } else if (status === 401 || status === 403) {
-                  const err = new Error(`Token do Home Assistant inv\xE1lido ou expirado (HTTP ${status})`);
-                  err.code = "ha_auth";
-                  reject(err);
-                } else {
-                  const err = new Error(`HA API error ${status}: ${body.slice(0, 200)}`);
-                  err.code = "ha_http";
-                  reject(err);
-                }
-              });
-            }
-          );
+                });
+              }
+            );
+          } catch (err) {
+            reject(err);
+            return;
+          }
+          this._activeRequests.add(req);
           const timer = setTimeout(() => {
             if (settled) return;
             settled = true;
+            this._activeRequests.delete(req);
             const msg = method === "GET" ? "Tempo limite ao consultar o Home Assistant (servidor lento ou offline)" : "Tempo limite ao chamar o Home Assistant (servidor lento ou offline)";
             const err = new Error(msg);
             err.code = "ha_timeout";
             req.destroy(err);
             reject(err);
           }, timeoutMs);
+          if (timer.unref) timer.unref();
           req.on("error", (err) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            this._activeRequests.delete(req);
             if (!err.code) err.code = "ha_network";
             reject(err);
           });
@@ -1261,28 +1978,46 @@ var require_homeAssistant = __commonJS({
           req.end();
         });
       }
-      async _requestWithRetry(method, urlPath, payload, timeoutMs = REQUEST_TIMEOUT_MS) {
+      async _requestWithRetry(method, urlPath, payload, timeoutMs = REQUEST_TIMEOUT_MS, idempotent = false) {
         try {
           return await this._requestOnce(method, urlPath, payload, timeoutMs);
         } catch (err) {
-          if (!this._isDisconnecting && this._isTransientSocketError(err)) {
-            await new Promise((r) => setTimeout(r, TRANSIENT_RETRY_DELAY_MS));
-            return this._requestOnce(method, urlPath, payload, timeoutMs);
+          const canRetry = !this._isDisconnecting && this._isTransientSocketError(err) && (method === "GET" || idempotent);
+          if (canRetry) {
+            await new Promise((resolve) => {
+              const timer = setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS);
+              if (timer.unref) timer.unref();
+            });
+            if (this._isDisconnecting) {
+              this._handleRequestFailure(err);
+              throw err;
+            }
+            try {
+              return await this._requestOnce(method, urlPath, payload, timeoutMs);
+            } catch (retryErr) {
+              this._handleRequestFailure(retryErr);
+              throw retryErr;
+            }
           }
+          this._handleRequestFailure(err);
           throw err;
         }
       }
-      _get(urlPath) {
-        return this._requestWithRetry("GET", urlPath, void 0, REQUEST_TIMEOUT_MS);
+      _get(urlPath, timeoutMs = REQUEST_TIMEOUT_MS) {
+        return this._requestWithRetry("GET", urlPath, void 0, timeoutMs, true);
       }
-      _post(urlPath, payload = {}) {
-        return this._requestWithRetry("POST", urlPath, payload, SERVICE_TIMEOUT_MS);
+      _post(urlPath, payload = {}, options = {}) {
+        const timeoutMs = Number.isFinite(options?.timeoutMs) ? options.timeoutMs : SERVICE_TIMEOUT_MS;
+        const idempotent = Boolean(options?.idempotent);
+        return this._requestWithRetry("POST", urlPath, payload, timeoutMs, idempotent);
       }
       async connect() {
         this._isDisconnecting = false;
+        this._wsAuthFailed = false;
         if (!this.token) {
           throw new Error("Home Assistant token is required");
         }
+        this.url = normalizeBaseUrl(this.url);
         const now = Date.now();
         if (!this.connected && this._lastConnectAttempt && now - this._lastConnectAttempt < 15e3) {
           const friendly = this.lastError || `O servidor Home Assistant em ${this.url} est\xE1 offline ou inacess\xEDvel.`;
@@ -1299,6 +2034,7 @@ var require_homeAssistant = __commonJS({
           lastErr = err;
         }
         if (!config) {
+          if (lastErr && !lastErr.__haHandled) this._handleRequestFailure(lastErr);
           const code = lastErr?.code;
           let friendly = `Falha ao conectar ao Home Assistant em ${this.url}: ${lastErr?.message || "sem resposta"}`;
           if (code === "ha_auth") {
@@ -1317,8 +2053,12 @@ var require_homeAssistant = __commonJS({
           throw err;
         }
         this._transientErrCount = 0;
+        this._wsAuthFailed = false;
+        this._wsReconnectAttempts = 0;
+        this._noSourceEntities.clear();
         this._setConnected(true);
         this._connectWebSocket();
+        this._startRestPolling();
         return {
           success: true,
           message: `Conectado ao Home Assistant (${config.version || "desconhecido"})`,
@@ -1329,27 +2069,45 @@ var require_homeAssistant = __commonJS({
       }
       async disconnect() {
         this._isDisconnecting = true;
+        this._epoch++;
+        this._stopRestPolling();
         if (this._disconnectCheckTimer) {
           clearTimeout(this._disconnectCheckTimer);
           this._disconnectCheckTimer = null;
         }
+        for (const req of Array.from(this._activeRequests)) {
+          try {
+            const err = new Error("Home Assistant desconectado");
+            err.code = "ha_disconnected";
+            req.destroy(err);
+          } catch {
+          }
+        }
+        this._activeRequests.clear();
         this._transientErrCount = 0;
+        this._wsAuthFailed = false;
+        this._wsReconnectAttempts = 0;
         this._setConnected(false);
         this._closeWebSocket(true);
         for (const entry of this._deviceCommandState.values()) {
-          if (entry.desired) {
-            const waiters = entry.desired.waiters;
-            entry.desired = null;
-            for (const w of waiters) {
-              try {
-                w.resolve({ success: false, error: "Home Assistant desconectado" });
-              } catch {
-              }
+          const waiters = [
+            ...entry.desired ? entry.desired.waiters : [],
+            ...entry.inFlightCommand ? entry.inFlightCommand.waiters : []
+          ];
+          entry.desired = null;
+          entry.inFlightCommand = null;
+          for (const w of waiters) {
+            try {
+              w.resolve({ success: false, error: "Home Assistant desconectado" });
+            } catch {
             }
           }
         }
         this._deviceCommandState.clear();
         this.cachedDevices.clear();
+        this._noSourceEntities.clear();
+        this._areaByEntity.clear();
+        this._areasAttempted = false;
         return { success: true, message: "Desconectado do Home Assistant" };
       }
       _getOrCreateCommandEntry(deviceId) {
@@ -1358,40 +2116,134 @@ var require_homeAssistant = __commonJS({
           entry = {
             inFlight: null,
             desired: null,
+            inFlightCommand: null,
             lastAppliedAction: void 0,
             expectedOn: void 0,
+            expectedState: void 0,
             guardUntil: 0
           };
           this._deviceCommandState.set(deviceId, entry);
         }
         return entry;
       }
-      _shouldGuardState(deviceId, incomingOn) {
-        const entry = this._deviceCommandState.get(deviceId);
-        if (!entry || entry.expectedOn === void 0) return { guarded: false };
-        const isActive = Boolean(entry.inFlight) || Date.now() < entry.guardUntil;
-        if (!isActive) return { guarded: false };
-        if (incomingOn === entry.expectedOn) {
-          return { guarded: false };
+      _relevantFields(deviceId) {
+        const domain = String(deviceId || "").split(".")[0];
+        return RELEVANT_STATE_FIELDS[domain] || ["on"];
+      }
+      _stateValuesEqual(a, b) {
+        if (typeof a === "number" && typeof b === "number") {
+          if (!Number.isFinite(a) || !Number.isFinite(b)) return a === b;
+          return Math.abs(a - b) <= 0.01;
         }
-        return { guarded: true, expectedOn: entry.expectedOn };
+        if (Array.isArray(a) && Array.isArray(b)) {
+          return a.length === b.length && a.every((v, i) => this._stateValuesEqual(v, b[i]));
+        }
+        if (a && b && typeof a === "object" && typeof b === "object") {
+          return JSON.stringify(a) === JSON.stringify(b);
+        }
+        return a === b;
+      }
+      _snapshotRelevantState(deviceId) {
+        const existing = this.cachedDevices.get(deviceId);
+        if (!existing || !existing.state) return null;
+        const snapshot = {};
+        for (const field of this._relevantFields(deviceId)) {
+          if (existing.state[field] !== void 0) snapshot[field] = cloneStateValue(existing.state[field]);
+        }
+        return snapshot;
+      }
+      _captureExpectedState(entry, deviceId, expectedOn) {
+        const snapshot = this._snapshotRelevantState(deviceId) || {};
+        snapshot.on = expectedOn;
+        entry.expectedOn = expectedOn;
+        entry.expectedState = snapshot;
+        entry.guardUntil = Date.now() + STATE_GUARD_MS;
+      }
+      _shouldGuardState(deviceId, incomingOn, incomingState = null) {
+        const entry = this._deviceCommandState.get(deviceId);
+        if (!entry) return { guarded: false };
+        const hasExpectedState = Boolean(entry.expectedState && Object.keys(entry.expectedState).length > 0);
+        if (entry.expectedOn === void 0 && !hasExpectedState) return { guarded: false };
+        const isActive = Boolean(entry.inFlight) || Boolean(entry.inFlightCommand) || Date.now() < entry.guardUntil;
+        if (!isActive) return { guarded: false };
+        const expectedOn = entry.expectedOn !== void 0 ? entry.expectedOn : hasExpectedState && "on" in entry.expectedState ? entry.expectedState.on : void 0;
+        if (hasExpectedState) {
+          const state = incomingState || (incomingOn !== void 0 ? { on: incomingOn } : null);
+          if (state) {
+            let compared = 0;
+            let allMatch = true;
+            for (const [key, expectedValue] of Object.entries(entry.expectedState)) {
+              if (!(key in state)) continue;
+              compared++;
+              if (!this._stateValuesEqual(state[key], expectedValue)) {
+                allMatch = false;
+                break;
+              }
+            }
+            if (compared > 0 && allMatch) {
+              return { guarded: false, expectedOn, expectedState: entry.expectedState };
+            }
+            if (compared > 0 && !allMatch) {
+              return { guarded: true, expectedOn, expectedState: entry.expectedState };
+            }
+          }
+        }
+        if (expectedOn !== void 0 && incomingOn === expectedOn) {
+          return { guarded: false, expectedOn };
+        }
+        return { guarded: true, expectedOn, expectedState: entry.expectedState };
       }
       _applyGuardToNormalized(device) {
         if (!device || !device.id) return device;
-        const guard = this._shouldGuardState(device.id, device.state?.on);
-        if (!guard.guarded || guard.expectedOn === void 0) return device;
-        const expectedOn = guard.expectedOn;
+        const guard = this._shouldGuardState(device.id, device.state?.on, device.state || null);
+        if (!guard.guarded) return device;
         if (!device.state) device.state = {};
-        device.state.on = expectedOn;
-        device.state.rawState = expectedOn ? "on" : "off";
-        if (device.domain === "cover") device.state.isOpen = expectedOn;
-        if (device.domain === "lock") device.state.locked = !expectedOn;
+        if (guard.expectedState) {
+          for (const [key, value] of Object.entries(guard.expectedState)) {
+            device.state[key] = cloneStateValue(value);
+          }
+        }
+        if (guard.expectedOn !== void 0) {
+          const expectedOn = guard.expectedOn;
+          device.state.on = expectedOn;
+          device.state.rawState = expectedOn ? "on" : "off";
+          if (device.domain === "cover") device.state.isOpen = expectedOn;
+          if (device.domain === "lock") device.state.locked = !expectedOn;
+        }
         return device;
+      }
+      _restoreDeviceStateSnapshot(deviceId, entry, previousState, fallbackOn) {
+        entry.expectedOn = void 0;
+        entry.expectedState = void 0;
+        entry.guardUntil = 0;
+        const existing = this.cachedDevices.get(deviceId);
+        if (existing && previousState) {
+          if (!existing.state) existing.state = {};
+          for (const field of this._relevantFields(deviceId)) {
+            if (Object.prototype.hasOwnProperty.call(previousState, field)) {
+              existing.state[field] = cloneStateValue(previousState[field]);
+            } else {
+              delete existing.state[field];
+            }
+          }
+          if (previousState.on !== void 0) {
+            existing.state.on = previousState.on;
+            existing.state.rawState = previousState.on ? "on" : "off";
+            if (existing.domain === "cover") existing.state.isOpen = previousState.on;
+            if (existing.domain === "lock") existing.state.locked = !previousState.on;
+          }
+          this.cachedDevices.set(deviceId, existing);
+          this.emit("state_changed", { device: existing, entityId: deviceId, optimistic: false });
+          return;
+        }
+        const rollbackOn = fallbackOn !== void 0 ? fallbackOn : Boolean(existing?.state?.on);
+        this._applyOptimisticDeviceState(deviceId, rollbackOn, {}, true);
       }
       _applyOptimisticDeviceState(deviceId, on, params = {}, clearGuard = false) {
         const entry = this._getOrCreateCommandEntry(deviceId);
         if (clearGuard) {
           entry.expectedOn = void 0;
+          entry.expectedState = void 0;
           entry.guardUntil = 0;
         } else {
           entry.expectedOn = on;
@@ -1407,19 +2259,41 @@ var require_homeAssistant = __commonJS({
           existing.state.rawState = on ? "on" : "off";
           if (domain === "cover") existing.state.isOpen = on;
           if (domain === "lock") existing.state.locked = !on;
+          if (domain === "alarm_control_panel") existing.state.alarmState = on ? "armed_away" : "disarmed";
           if (domain === "light" && brightnessVal !== void 0 && brightnessVal !== null) {
             const b = Number(brightnessVal);
             if (Number.isFinite(b)) {
               existing.state.brightness = Math.max(0, Math.min(100, Math.round(b)));
             }
           }
+          if (domain === "light" && params.color) {
+            const parsed = parseColor(params.color);
+            if (parsed?.rgb_color) {
+              existing.state.rgbColor = parsed.rgb_color.slice();
+              existing.state.hexColor = `#${parsed.rgb_color.map((v) => Number(v).toString(16).padStart(2, "0")).join("")}`;
+            } else if (parsed?.color_temp_kelvin) {
+              existing.state.colorTempKelvin = parsed.color_temp_kelvin;
+            }
+          }
           this.cachedDevices.set(deviceId, existing);
+          if (!clearGuard) {
+            const snapshot = this._snapshotRelevantState(deviceId) || {};
+            snapshot.on = on;
+            entry.expectedOn = on;
+            entry.expectedState = snapshot;
+            entry.guardUntil = Date.now() + STATE_GUARD_MS;
+          }
           this.emit("state_changed", {
             device: existing,
             entityId: deviceId,
             optimistic: !clearGuard
           });
         } else {
+          if (!clearGuard) {
+            entry.expectedOn = on;
+            entry.expectedState = { on };
+            entry.guardUntil = Date.now() + STATE_GUARD_MS;
+          }
           this.emit("state_changed", {
             device: { id: deviceId, domain, state: { on, rawState: on ? "on" : "off" } },
             entityId: deviceId,
@@ -1428,7 +2302,15 @@ var require_homeAssistant = __commonJS({
         }
         return previousOn;
       }
-      async listDevices() {
+      _replaceCachedDevices(devices) {
+        this.cachedDevices.clear();
+        for (const device of devices) this.cachedDevices.set(device.id, device);
+      }
+      _deviceStateChanged(previous, next) {
+        if (!previous || !next) return true;
+        return previous.online !== next.online || JSON.stringify(previous.state || null) !== JSON.stringify(next.state || null) || JSON.stringify(previous.attributes || null) !== JSON.stringify(next.attributes || null) || previous.room !== next.room;
+      }
+      async _fetchDevices() {
         if (!this.connected && this.url && this.token) {
           try {
             await this.connect();
@@ -1436,143 +2318,236 @@ var require_homeAssistant = __commonJS({
             this._setConnected(false, err.message);
           }
         }
-        if (!this.connected) {
-          return [];
-        }
+        if (!this.connected) return [];
         if (!this._areasAttempted && this.wsConnected && this._areaByEntity.size === 0) {
-          await this._loadAreaRegistry().catch(() => {
+          await this._loadAreaRegistry().catch((err) => {
+            this._warnThrottled("area_registry", "[HAProvider] Falha ao carregar c\xF4modos:", err?.message || err);
           });
         }
+        const states = await this._get("/api/states");
+        if (!Array.isArray(states)) return [];
+        return states.filter((s) => s && this._shouldDiscoverEntity(s.entity_id)).map((s) => this._applyGuardToNormalized(this._normalizeEntity(s)));
+      }
+      async listDevices() {
         try {
-          const states = await this._get("/api/states");
-          const devices = states.filter((s) => {
-            const domain = s.entity_id?.split(".")[0];
-            if (!domain || EXCLUDED_DOMAINS.has(domain)) return false;
-            if (s.entity_id.startsWith("sensor.backup_")) return false;
-            return Boolean(HA_DOMAINS[domain] || s.attributes?.friendly_name);
-          }).map((s) => this._applyGuardToNormalized(this._normalizeEntity(s)));
-          this.cachedDevices.clear();
-          devices.forEach((d) => this.cachedDevices.set(d.id, d));
+          const devices = await this._fetchDevices();
+          this._lastListDevicesFailed = false;
+          this._replaceCachedDevices(devices);
           this.lastError = null;
           return devices;
         } catch (err) {
-          if (err.code === "ha_auth" || err.message && err.message.includes("401")) {
-            this._setConnected(false, "Token do Home Assistant inv\xE1lido ou expirado (HTTP 401 Unauthorized)");
-          } else {
-            this.lastError = err.message;
-          }
-          console.warn("[HAProvider] Erro ao listar dispositivos:", err.message);
+          this._lastListDevicesFailed = true;
+          this._handleRequestFailure(err);
+          if (err.code !== "ha_auth") this.lastError = err.message;
+          this._warnThrottled("list_devices", "[HAProvider] Erro ao listar dispositivos:", err.message);
           return [];
         }
       }
-      async getDeviceState(deviceId) {
+      async _reconcileFromRest() {
+        if (!this.connected || this._isDisconnecting) return;
+        const previous = new Map(this.cachedDevices);
+        this._lastListDevicesFailed = false;
+        const devices = await this.listDevices();
+        if (this._lastListDevicesFailed) return;
+        if (!this.connected || this._isDisconnecting) return;
+        this._replaceCachedDevices(devices);
+        const nextIds = /* @__PURE__ */ new Set();
+        for (const device of devices) {
+          nextIds.add(device.id);
+          const prev = previous.get(device.id);
+          if (!prev || this._deviceStateChanged(prev, device)) {
+            this.emit("state_changed", { device, entityId: device.id, reconciled: true });
+          }
+        }
+        for (const [id, prev] of previous.entries()) {
+          if (!nextIds.has(id)) {
+            this.emit("state_changed", {
+              device: { ...prev, online: false, removed: true },
+              entityId: id,
+              removed: true,
+              reconciled: true
+            });
+          }
+        }
+        this.lastError = null;
+      }
+      async getDeviceState(deviceId, timeoutMs = REQUEST_TIMEOUT_MS) {
         if (!this.connected || !deviceId) return null;
         try {
-          const state = await this._get(`/api/states/${encodeURIComponent(deviceId)}?refresh=${Date.now()}`);
+          const state = await this._get(
+            `/api/states/${encodeURIComponent(deviceId)}?refresh=${Date.now()}`,
+            timeoutMs
+          );
           if (!state) return null;
           const device = this._applyGuardToNormalized(this._normalizeEntity(state));
           this.cachedDevices.set(device.id, device);
           return device;
         } catch (err) {
-          console.warn("[HAProvider] Erro ao consultar estado do dispositivo:", err.message);
+          this._handleRequestFailure(err);
+          this._warnThrottled("get_device_state", "[HAProvider] Erro ao consultar estado do dispositivo:", err.message);
           return null;
         }
       }
       _buildPowerRequest(deviceId, action, params = {}) {
         const domain = deviceId.split(".")[0];
+        let servicePath;
         if (action === "turnOff") {
-          let servicePath2 = `/api/services/${domain}/turn_off`;
-          if (domain === "lock") servicePath2 = `/api/services/lock/lock`;
-          else if (domain === "cover") servicePath2 = `/api/services/cover/close_cover`;
-          return {
-            servicePath: servicePath2,
-            payload: { entity_id: deviceId, ...params }
-          };
+          servicePath = `/api/services/${domain}/turn_off`;
+          if (domain === "lock") servicePath = "/api/services/lock/lock";
+          else if (domain === "cover") servicePath = "/api/services/cover/close_cover";
+          else if (domain === "alarm_control_panel") servicePath = "/api/services/alarm_control_panel/alarm_disarm";
+        } else {
+          servicePath = `/api/services/${domain}/turn_on`;
+          if (domain === "lock") servicePath = "/api/services/lock/unlock";
+          else if (domain === "cover") servicePath = "/api/services/cover/open_cover";
+          else if (domain === "alarm_control_panel") servicePath = "/api/services/alarm_control_panel/alarm_arm_away";
         }
-        const haPayload = { entity_id: deviceId };
-        let servicePath = `/api/services/${domain}/turn_on`;
-        if (domain === "lock") {
-          servicePath = `/api/services/lock/unlock`;
-        } else if (domain === "cover") {
-          servicePath = `/api/services/cover/open_cover`;
-        }
+        const payload = { entity_id: deviceId };
         if (domain === "light") {
-          if (params.brightness !== void 0 && params.brightness !== null) {
-            haPayload.brightness_pct = Math.max(0, Math.min(100, Number(params.brightness)));
-          }
-          if (params.color) {
-            const parsed = parseColor(params.color);
-            if (parsed) Object.assign(haPayload, parsed);
-          }
-          if (params.color_temp) {
-            const kelvin = Number(params.color_temp);
-            if (Number.isFinite(kelvin)) {
-              haPayload.color_temp_kelvin = Math.max(2e3, Math.min(6500, kelvin));
+          if (action === "turnOn") {
+            const brightnessVal = params.brightness !== void 0 && params.brightness !== null ? params.brightness : params.brightness_pct;
+            if (brightnessVal !== void 0 && brightnessVal !== null) {
+              const parsedBrightness = Number(brightnessVal);
+              if (Number.isFinite(parsedBrightness)) {
+                payload.brightness_pct = Math.max(0, Math.min(100, parsedBrightness));
+              }
+            }
+            if (params.color) {
+              const parsed = parseColor(params.color);
+              if (parsed) Object.assign(payload, parsed);
+            }
+            const tempVal = params.color_temp !== void 0 ? params.color_temp : params.color_temp_kelvin;
+            if (tempVal !== void 0 && tempVal !== null && tempVal !== "") {
+              const kelvin = Number(tempVal);
+              if (Number.isFinite(kelvin)) {
+                payload.color_temp_kelvin = Math.max(2e3, Math.min(6500, Math.round(kelvin)));
+              }
+            }
+            if (params.transition !== void 0 && params.transition !== null && params.transition !== "") {
+              const transition = Number(params.transition);
+              if (Number.isFinite(transition) && transition >= 0) {
+                payload.transition = Math.min(60, transition);
+              }
+            }
+            if (typeof params.effect === "string" && params.effect.trim()) {
+              payload.effect = params.effect.trim();
+            }
+          } else if (params.transition !== void 0 && params.transition !== null && params.transition !== "") {
+            const transition = Number(params.transition);
+            if (Number.isFinite(transition) && transition >= 0) {
+              payload.transition = Math.min(60, transition);
             }
           }
+          return { servicePath, payload };
         }
         for (const key of Object.keys(params)) {
-          if (!["brightness", "color", "color_temp"].includes(key)) {
-            haPayload[key] = params[key];
-          }
+          if (key === "entity_id" || key === "__proto__" || key === "constructor" || key === "prototype") continue;
+          payload[key] = params[key];
         }
-        return { servicePath, payload: haPayload };
+        return { servicePath, payload };
       }
-      async _executePowerPost(deviceId, action, params = {}) {
+      async _executePowerPost(deviceId, action, params = {}, epoch = this._epoch) {
         const { servicePath, payload } = this._buildPowerRequest(deviceId, action, params);
-        await this._post(servicePath, payload);
+        try {
+          await this._post(servicePath, payload, { idempotent: true });
+        } catch (err) {
+          this._handleRequestFailure(err);
+          throw err;
+        }
+        if (epoch !== this._epoch || this._isDisconnecting) {
+          const err = new Error("Home Assistant desconectado");
+          err.code = "ha_disconnected";
+          throw err;
+        }
         this._transientErrCount = 0;
         if (!this.connected) {
           this._setConnected(true);
         }
         return action === "turnOn" ? { success: true, deviceId, action: "turnOn", payload } : { success: true, deviceId, action: "turnOff" };
       }
-      async _drainDeviceQueue(deviceId, initialPreviousOn) {
+      async _drainDeviceQueue(deviceId, initialPreviousOn, epoch = this._epoch) {
         const entry = this._getOrCreateCommandEntry(deviceId);
         let fallbackOn = initialPreviousOn;
         while (entry.desired) {
           const current = entry.desired;
           entry.desired = null;
+          if (epoch !== this._epoch || this._isDisconnecting) {
+            for (const w of current.waiters) {
+              w.resolve({ success: false, error: "Home Assistant desconectado" });
+            }
+            continue;
+          }
+          entry.inFlightCommand = current;
           const targetOn = current.action === "turnOn";
           const hasExtraParams = current.action === "turnOn" && Object.keys(current.params).length > 0;
           if (current.action === entry.lastAppliedAction && !hasExtraParams) {
             entry.expectedOn = targetOn;
             entry.guardUntil = Date.now() + STATE_GUARD_MS;
             const result = targetOn ? { success: true, deviceId, action: "turnOn", payload: { entity_id: deviceId } } : { success: true, deviceId, action: "turnOff" };
+            entry.inFlightCommand = null;
             for (const w of current.waiters) w.resolve(result);
             continue;
           }
           const rollbackOn = entry.lastAppliedAction !== void 0 ? entry.lastAppliedAction === "turnOn" : fallbackOn ?? !targetOn;
           try {
-            const result = await this._executePowerPost(deviceId, current.action, current.params);
+            const result = await this._executePowerPost(deviceId, current.action, current.params, epoch);
+            if (epoch !== this._epoch || this._isDisconnecting) {
+              const failRes = { success: false, error: "Home Assistant desconectado" };
+              entry.inFlightCommand = null;
+              for (const w of current.waiters) w.resolve(failRes);
+              continue;
+            }
             entry.lastAppliedAction = current.action;
             fallbackOn = targetOn;
             if (!entry.desired) {
-              entry.expectedOn = targetOn;
-              entry.guardUntil = Date.now() + STATE_GUARD_MS;
               const cached = this.cachedDevices.get(deviceId);
               if (cached) {
                 if (!cached.state) cached.state = {};
                 cached.state.on = targetOn;
                 cached.state.rawState = targetOn ? "on" : "off";
+                if (cached.domain === "cover") cached.state.isOpen = targetOn;
+                if (cached.domain === "lock") cached.state.locked = !targetOn;
+                if (cached.domain === "alarm_control_panel") {
+                  cached.state.alarmState = targetOn ? "armed_away" : "disarmed";
+                }
                 this.cachedDevices.set(deviceId, cached);
+                this._captureExpectedState(entry, deviceId, targetOn);
                 this.emit("state_changed", { device: cached, entityId: deviceId });
+              } else {
+                this._captureExpectedState(entry, deviceId, targetOn);
               }
             }
+            entry.inFlightCommand = null;
             for (const w of current.waiters) w.resolve(result);
           } catch (err) {
-            if (!entry.desired) {
-              this._applyOptimisticDeviceState(deviceId, rollbackOn, {}, true);
+            entry.inFlightCommand = null;
+            if (epoch === this._epoch && !this._isDisconnecting && !entry.desired && err?.code !== "ha_disconnected") {
+              this._restoreDeviceStateSnapshot(deviceId, entry, current.previousState || null, rollbackOn);
             }
             const failRes = { success: false, error: err?.message || String(err) };
             for (const w of current.waiters) w.resolve(failRes);
           }
         }
       }
+      _startDeviceQueue(deviceId, initialPreviousOn, entry) {
+        const epoch = this._epoch;
+        const run = this._drainDeviceQueue(deviceId, initialPreviousOn, epoch);
+        entry.inFlight = run;
+        const cleanup = () => {
+          if (entry.inFlight === run) entry.inFlight = null;
+          if (entry.desired && !entry.inFlight && epoch === this._epoch && !this._isDisconnecting) {
+            const next = this._drainDeviceQueue(deviceId, this.cachedDevices.get(deviceId)?.state?.on, epoch);
+            entry.inFlight = next;
+            next.then(cleanup, cleanup);
+          }
+        };
+        run.then(cleanup, cleanup);
+      }
       _enqueuePowerCommand(deviceId, action, params = {}) {
         const entry = this._getOrCreateCommandEntry(deviceId);
         const targetOn = action === "turnOn";
         const previousBeforeOptimistic = this.cachedDevices.get(deviceId)?.state?.on;
+        const previousSnapshot = this._snapshotRelevantState(deviceId);
         this._applyOptimisticDeviceState(deviceId, targetOn, params);
         return new Promise((resolve) => {
           const waiter = { resolve };
@@ -1581,19 +2556,19 @@ var require_homeAssistant = __commonJS({
             entry.desired = {
               action,
               params: nextParams,
-              waiters: [...entry.desired.waiters, waiter]
+              waiters: [...entry.desired.waiters, waiter],
+              previousState: entry.desired.previousState ?? previousSnapshot
             };
           } else {
             entry.desired = {
               action,
               params: action === "turnOn" ? { ...params } : {},
-              waiters: [waiter]
+              waiters: [waiter],
+              previousState: previousSnapshot
             };
           }
           if (!entry.inFlight) {
-            entry.inFlight = this._drainDeviceQueue(deviceId, previousBeforeOptimistic).finally(() => {
-              entry.inFlight = null;
-            });
+            this._startDeviceQueue(deviceId, previousBeforeOptimistic, entry);
           }
         });
       }
@@ -1612,59 +2587,137 @@ var require_homeAssistant = __commonJS({
           const currentIntendedOn = entry.desired ? entry.desired.action === "turnOn" : entry.expectedOn !== void 0 && (entry.inFlight || Date.now() < entry.guardUntil) ? entry.expectedOn : Boolean(device?.state?.on);
           return currentIntendedOn ? this.turnOff(deviceId) : this.turnOn(deviceId);
         }
+        const epoch = this._epoch;
         const currentOn = entry.expectedOn !== void 0 && Date.now() < entry.guardUntil ? entry.expectedOn : Boolean(device?.state?.on);
         const nextOn = !currentOn;
         const previousBeforeOptimistic = this.cachedDevices.get(deviceId)?.state?.on;
+        const previousSnapshot = this._snapshotRelevantState(deviceId);
         this._applyOptimisticDeviceState(deviceId, nextOn);
         let toggleResult = null;
         const run = (async () => {
           try {
             await this._post(`/api/services/${domain}/toggle`, { entity_id: deviceId });
+            if (epoch !== this._epoch || this._isDisconnecting) {
+              toggleResult = { success: false, error: "Home Assistant desconectado" };
+              return;
+            }
             this._transientErrCount = 0;
             if (!this.connected) this._setConnected(true);
             entry.lastAppliedAction = nextOn ? "turnOn" : "turnOff";
             if (!entry.desired) {
-              entry.expectedOn = nextOn;
-              entry.guardUntil = Date.now() + STATE_GUARD_MS;
               const cached = this.cachedDevices.get(deviceId);
               if (cached) {
                 if (!cached.state) cached.state = {};
                 cached.state.on = nextOn;
                 cached.state.rawState = nextOn ? "on" : "off";
                 this.cachedDevices.set(deviceId, cached);
+                this._captureExpectedState(entry, deviceId, nextOn);
                 this.emit("state_changed", { device: cached, entityId: deviceId });
+              } else {
+                this._captureExpectedState(entry, deviceId, nextOn);
               }
             }
             toggleResult = { success: true, deviceId, action: "toggle" };
           } catch (err) {
-            if (!entry.desired) {
+            this._handleRequestFailure(err);
+            if (epoch === this._epoch && !this._isDisconnecting && !entry.desired) {
               const rollbackOn = entry.lastAppliedAction !== void 0 ? entry.lastAppliedAction === "turnOn" : previousBeforeOptimistic ?? currentOn;
-              this._applyOptimisticDeviceState(deviceId, rollbackOn, {}, true);
+              this._restoreDeviceStateSnapshot(deviceId, entry, previousSnapshot, rollbackOn);
             }
             toggleResult = { success: false, error: err?.message || String(err) };
           }
-          if (entry.desired) {
-            await this._drainDeviceQueue(deviceId, previousBeforeOptimistic);
+          if (entry.desired && epoch === this._epoch && !this._isDisconnecting) {
+            await this._drainDeviceQueue(deviceId, previousBeforeOptimistic, epoch);
           }
         })();
-        entry.inFlight = run.finally(() => {
-          entry.inFlight = null;
-        });
-        await entry.inFlight;
+        entry.inFlight = run;
+        const cleanup = () => {
+          if (entry.inFlight === run) entry.inFlight = null;
+          if (entry.desired && !entry.inFlight && epoch === this._epoch && !this._isDisconnecting) {
+            this._startDeviceQueue(deviceId, previousBeforeOptimistic, entry);
+          }
+        };
+        run.then(cleanup, cleanup);
+        await run;
         return toggleResult;
       }
+      _collectRelatedAvEntities(deviceId, sourceList) {
+        const requestedId = typeof deviceId === "string" ? deviceId : "";
+        const requestedObject = requestedId.includes(".") ? requestedId.split(".")[1] : "";
+        if (!requestedObject) return [];
+        const matches = (id) => {
+          if (typeof id !== "string" || !id.includes(".")) return false;
+          const [dom, obj] = id.split(".");
+          if (dom !== "media_player" && dom !== "remote") return false;
+          return id === requestedId || obj === requestedObject;
+        };
+        const result = [];
+        const seen = /* @__PURE__ */ new Set();
+        if (Array.isArray(sourceList)) {
+          for (const item of sourceList) {
+            const id = item?.entity_id;
+            if (!matches(id) || seen.has(id)) continue;
+            seen.add(id);
+            result.push({
+              entity_id: id,
+              attributes: {
+                source_list: Array.isArray(item.attributes?.source_list) ? item.attributes.source_list : Array.isArray(item.source_list) ? item.source_list : []
+              }
+            });
+          }
+        }
+        if (this.cachedDevices && typeof this.cachedDevices.values === "function") {
+          for (const cached of this.cachedDevices.values()) {
+            const id = cached?.id;
+            if (!matches(id) || seen.has(id)) continue;
+            seen.add(id);
+            result.push({
+              entity_id: id,
+              attributes: {
+                source_list: Array.isArray(cached.attributes?.source_list) ? cached.attributes.source_list : []
+              }
+            });
+          }
+        }
+        return result;
+      }
+      _remainingRemoteTime(deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          const err = new Error("Tempo limite ao executar comando remoto no Home Assistant");
+          err.code = "ha_timeout";
+          throw err;
+        }
+        return remaining;
+      }
+      async _postBeforeDeadline(urlPath, payload, deadline, idempotent = false) {
+        const remaining = this._remainingRemoteTime(deadline);
+        const request = this._post(urlPath, payload, {
+          timeoutMs: Math.max(250, Math.min(SERVICE_TIMEOUT_MS, remaining)),
+          idempotent
+        });
+        return this._withTimeout(request, remaining, "Tempo limite ao executar comando remoto no Home Assistant");
+      }
+      async _getBeforeDeadline(urlPath, deadline) {
+        const remaining = this._remainingRemoteTime(deadline);
+        const request = this._get(urlPath, Math.max(250, Math.min(REQUEST_TIMEOUT_MS, remaining)));
+        return this._withTimeout(request, remaining, "Tempo limite ao consultar estados para comando remoto");
+      }
       async sendRemoteCommand(deviceId, command, extra = {}) {
-        const domain = deviceId.split(".")[0];
+        const domain = String(deviceId || "").split(".")[0];
         const cmdUpper = String(Array.isArray(command) ? command[0] : command).toUpperCase().trim();
-        let relatedEntities = [];
-        try {
-          const baseName = deviceId.split(".")[1].replace(/_\d+$/, "");
-          const states = await this._get("/api/states");
-          relatedEntities = states.filter((s) => {
-            const id = s.entity_id;
-            return (id.startsWith("media_player.") || id.startsWith("remote.")) && id.includes(baseName);
-          });
-        } catch (e) {
+        const deadline = Date.now() + REMOTE_COMMAND_DEADLINE_MS;
+        let relatedEntities = this._collectRelatedAvEntities(deviceId, null);
+        if (relatedEntities.length === 0) {
+          try {
+            const states = await this._getBeforeDeadline("/api/states", deadline);
+            relatedEntities = this._collectRelatedAvEntities(deviceId, states);
+          } catch (err) {
+            this._handleRequestFailure(err);
+            const msg = err?.message || String(err);
+            this._warnThrottled("remote_states", "[HAProvider] Falha ao consultar estados para comando remoto:", msg);
+            return { success: false, error: `N\xE3o foi poss\xEDvel consultar os estados do Home Assistant: ${msg}` };
+          }
         }
         const mediaPlayers = relatedEntities.filter((s) => s.entity_id.startsWith("media_player."));
         const remotes = relatedEntities.filter((s) => s.entity_id.startsWith("remote."));
@@ -1672,25 +2725,44 @@ var require_homeAssistant = __commonJS({
           const appId = cmdUpper === "YOUTUBE" ? "com.google.android.youtube.tv" : "com.netflix.ninja";
           let executed = false;
           let lastErr = null;
-          for (const mp of mediaPlayers) {
-            try {
-              await this._post("/api/services/media_player/play_media", { entity_id: mp.entity_id, media_content_type: "app", media_content_id: appId });
-              executed = true;
-            } catch (e) {
-              lastErr = e;
+          const pairCount = Math.max(mediaPlayers.length, remotes.length);
+          for (let i = 0; i < pairCount; i++) {
+            const mp = mediaPlayers[i];
+            const rm = remotes[i];
+            let pairSucceeded = false;
+            if (mp) {
+              try {
+                await this._postBeforeDeadline("/api/services/media_player/play_media", {
+                  entity_id: mp.entity_id,
+                  media_content_type: "app",
+                  media_content_id: appId
+                }, deadline);
+                executed = true;
+                pairSucceeded = true;
+              } catch (err) {
+                lastErr = err;
+                this._handleRequestFailure(err);
+              }
             }
-          }
-          for (const rm of remotes) {
-            try {
-              await this._post("/api/services/remote/turn_on", { entity_id: rm.entity_id, activity: appId });
-              executed = true;
-            } catch (e) {
-              lastErr = e;
+            if (rm) {
+              try {
+                await this._postBeforeDeadline("/api/services/remote/turn_on", {
+                  entity_id: rm.entity_id,
+                  activity: appId
+                }, deadline);
+                executed = true;
+                pairSucceeded = true;
+              } catch (err) {
+                lastErr = err;
+                this._handleRequestFailure(err);
+              }
             }
+            if (pairSucceeded) return { success: true };
+            if (Date.now() >= deadline) break;
           }
           if (executed) return { success: true };
           const msg = lastErr?.message || "nenhuma entidade de TV/remote correspondente";
-          console.warn("[HAProvider] Falha ao abrir o app via media/remote:", msg);
+          this._warnThrottled("remote_app", "[HAProvider] Falha ao abrir o app via media/remote:", msg);
           return { success: false, error: `N\xE3o foi poss\xEDvel abrir ${cmdUpper}: ${msg}` };
         }
         const inputActivityMap = {
@@ -1730,18 +2802,41 @@ var require_homeAssistant = __commonJS({
           "UNMUTE"
         ]);
         if (!isInputCmd && !RESERVED_MEDIA_COMMANDS.has(cmdUpper) && typeof command === "string") {
-          const wantedSource = command.toLowerCase().trim();
+          const wantedSource = normalizeSourceValue(command);
+          let attemptedSource = false;
+          let sourceErr = null;
           for (const mp of mediaPlayers) {
             const sourceMatch = (mp.attributes?.source_list || []).find(
-              (s) => String(s).toLowerCase().trim() === wantedSource
+              (s) => normalizeSourceValue(s) === wantedSource
             );
             if (!sourceMatch) continue;
+            attemptedSource = true;
             try {
-              await this._post("/api/services/media_player/select_source", { entity_id: mp.entity_id, source: sourceMatch });
-              const confirmed = await this._confirmSource(mp.entity_id, [sourceMatch]);
+              await this._postBeforeDeadline("/api/services/media_player/select_source", {
+                entity_id: mp.entity_id,
+                source: sourceMatch
+              }, deadline, true);
+              let confirmed = null;
+              try {
+                const remaining = deadline - Date.now();
+                if (remaining > 0) {
+                  confirmed = await this._confirmSource(mp.entity_id, [sourceMatch], Math.min(SOURCE_CONFIRM_TIMEOUT_MS, remaining));
+                }
+              } catch (confirmErr) {
+                sourceErr = confirmErr;
+              }
               if (confirmed !== false) return { success: true };
-            } catch (e) {
+              sourceErr = sourceErr || new Error(`Fonte n\xE3o confirmada: ${sourceMatch}`);
+            } catch (err) {
+              sourceErr = err;
+              this._handleRequestFailure(err);
             }
+            if (Date.now() >= deadline) break;
+          }
+          if (attemptedSource && sourceErr) {
+            const msg = sourceErr?.message || String(sourceErr);
+            this._warnThrottled("remote_source", "[HAProvider] Falha ao selecionar fonte:", msg);
+            return { success: false, error: `N\xE3o foi poss\xEDvel selecionar a fonte ${command}: ${msg}` };
           }
         }
         if (isInputCmd) {
@@ -1752,47 +2847,108 @@ var require_homeAssistant = __commonJS({
             try {
               await fn();
               inputExecuted = true;
-            } catch (e) {
-              inputLastErr = e;
+              return true;
+            } catch (err) {
+              inputLastErr = err;
+              this._handleRequestFailure(err);
+              return false;
             }
           };
           const confirmedSwitch = async (entityId, candidates) => {
-            const verdict = await this._confirmSource(entityId, candidates);
-            return verdict === true;
+            const remaining = deadline - Date.now();
+            if (remaining <= 0) return false;
+            try {
+              const verdict = await this._confirmSource(
+                entityId,
+                candidates,
+                Math.min(SOURCE_CONFIRM_TIMEOUT_MS, remaining)
+              );
+              return verdict === true;
+            } catch (err) {
+              inputLastErr = err;
+              return false;
+            }
           };
           for (const mp of mediaPlayers) {
-            await attempt(() => this._post("/api/services/media_player/select_source", { entity_id: mp.entity_id, source: command }));
-            if (await confirmedSwitch(mp.entity_id, [command])) return { success: true };
+            const sourceMatch = (mp.attributes?.source_list || []).find(
+              (s) => normalizeSourceValue(s) === normalizeSourceValue(command)
+            );
+            if (!sourceMatch) continue;
+            const ok = await attempt(() => this._postBeforeDeadline("/api/services/media_player/select_source", {
+              entity_id: mp.entity_id,
+              source: sourceMatch
+            }, deadline, true));
+            if (ok && await confirmedSwitch(mp.entity_id, [sourceMatch])) return { success: true };
+            if (Date.now() >= deadline) break;
           }
           if (isTvCmd) {
             for (const mp of mediaPlayers) {
               if (!Array.isArray(mp.attributes?.source_list)) continue;
               const matchedSource = mp.attributes.source_list.find((s) => {
-                const l = String(s).toLowerCase().trim();
+                const l = normalizeSourceValue(s);
                 return l === "tv" || l === "live tv" || l === "tv ao vivo" || l === "dtv" || l === "tv/dtv" || l === "antenna" || l === "tuner" || l === "sintonizador";
               });
               if (!matchedSource) continue;
-              await attempt(() => this._post("/api/services/media_player/select_source", { entity_id: mp.entity_id, source: matchedSource }));
-              if (await confirmedSwitch(mp.entity_id, [matchedSource, "tv", "live tv"])) return { success: true };
+              const ok = await attempt(() => this._postBeforeDeadline("/api/services/media_player/select_source", {
+                entity_id: mp.entity_id,
+                source: matchedSource
+              }, deadline, true));
+              if (ok && await confirmedSwitch(mp.entity_id, [matchedSource, "tv", "live tv"])) return { success: true };
+              if (Date.now() >= deadline) break;
             }
           }
-          for (const mp of mediaPlayers) {
-            await attempt(() => this._post("/api/services/media_player/play_media", { entity_id: mp.entity_id, media_content_type: "app", media_content_id: act }));
-            if (await confirmedSwitch(mp.entity_id, [command, act])) return { success: true };
-            if (isTvCmd) {
-              await attempt(() => this._post("/api/services/media_player/play_media", { entity_id: mp.entity_id, media_content_type: "app", media_content_id: "com.tcl.tv" }));
-              if (await confirmedSwitch(mp.entity_id, [command])) return { success: true };
+          const pairCount = Math.max(mediaPlayers.length, remotes.length);
+          for (let i = 0; i < pairCount; i++) {
+            const mp = mediaPlayers[i];
+            const rm = remotes[i];
+            let pairSucceeded = false;
+            if (mp) {
+              const ok = await attempt(() => this._postBeforeDeadline("/api/services/media_player/play_media", {
+                entity_id: mp.entity_id,
+                media_content_type: "app",
+                media_content_id: act
+              }, deadline));
+              if (ok) {
+                pairSucceeded = true;
+                if (await confirmedSwitch(mp.entity_id, [command, act])) return { success: true };
+              }
+              if (!ok && isTvCmd) {
+                const tunerOk = await attempt(() => this._postBeforeDeadline("/api/services/media_player/play_media", {
+                  entity_id: mp.entity_id,
+                  media_content_type: "app",
+                  media_content_id: "com.tcl.tv"
+                }, deadline));
+                if (tunerOk) {
+                  pairSucceeded = true;
+                  if (await confirmedSwitch(mp.entity_id, [command])) return { success: true };
+                }
+              }
             }
+            if (rm) {
+              const ok = await attempt(() => this._postBeforeDeadline("/api/services/remote/turn_on", {
+                entity_id: rm.entity_id,
+                activity: act
+              }, deadline));
+              if (ok) pairSucceeded = true;
+            }
+            if (pairSucceeded) return { success: true };
+            if (Date.now() >= deadline) break;
           }
-          for (const rm of remotes) {
-            await attempt(() => this._post("/api/services/remote/turn_on", { entity_id: rm.entity_id, activity: act }));
-            for (const inputCmd of ["TV_INPUT", "INPUT", "TV", "LIVE_TV"]) {
-              await attempt(() => this._post("/api/services/remote/send_command", { entity_id: rm.entity_id, command: [inputCmd] }));
+          if (!inputExecuted) {
+            outer: for (const rm of remotes) {
+              for (const inputCmd of ["TV_INPUT", "INPUT", "TV", "LIVE_TV"]) {
+                const ok = await attempt(() => this._postBeforeDeadline("/api/services/remote/send_command", {
+                  entity_id: rm.entity_id,
+                  command: [inputCmd]
+                }, deadline));
+                if (ok) return { success: true };
+                if (Date.now() >= deadline) break outer;
+              }
             }
           }
           if (inputExecuted) return { success: true };
           const inputMsg = inputLastErr?.message || "nenhuma entidade de TV/remote correspondente";
-          console.warn("[HAProvider] Falha ao trocar entrada da TV:", inputMsg);
+          this._warnThrottled("remote_input", "[HAProvider] Falha ao trocar entrada da TV:", inputMsg);
           return { success: false, error: `N\xE3o foi poss\xEDvel alternar para ${cmdUpper}: ${inputMsg}` };
         }
         if (domain === "remote") {
@@ -1829,25 +2985,38 @@ var require_homeAssistant = __commonJS({
             return { success: false, error: `Comando remoto inv\xE1lido: ${command}` };
           }
           const commandArray = [targetCmd];
-          return this._post("/api/services/remote/send_command", { entity_id: deviceId, command: commandArray, ...extra });
+          try {
+            return await this._post("/api/services/remote/send_command", { entity_id: deviceId, command: commandArray, ...extra });
+          } catch (err) {
+            this._handleRequestFailure(err);
+            const msg = err?.message || String(err);
+            this._warnThrottled("remote_command", "[HAProvider] Falha ao enviar comando remoto:", msg);
+            return { success: false, error: msg };
+          }
         }
         if (["UP", "DOWN", "LEFT", "RIGHT", "ENTER", "OK", "BACK", "HOME", "MENU"].includes(cmdUpper)) {
+          const mapped = cmdUpper === "ENTER" ? "DPAD_CENTER" : cmdUpper === "UP" ? "DPAD_UP" : cmdUpper === "DOWN" ? "DPAD_DOWN" : cmdUpper === "LEFT" ? "DPAD_LEFT" : cmdUpper === "RIGHT" ? "DPAD_RIGHT" : cmdUpper;
           try {
             return await this._post("/api/services/media_player/play_media", {
               entity_id: deviceId,
               media_content_type: "action",
-              media_content_id: cmdUpper === "ENTER" ? "DPAD_CENTER" : cmdUpper === "UP" ? "DPAD_UP" : cmdUpper === "DOWN" ? "DPAD_DOWN" : cmdUpper === "LEFT" ? "DPAD_LEFT" : cmdUpper === "RIGHT" ? "DPAD_RIGHT" : cmdUpper
+              media_content_id: mapped
             });
-          } catch (e) {
+          } catch (err) {
+            this._handleRequestFailure(err);
+            const msg = err?.message || String(err);
+            this._warnThrottled("media_nav", "[HAProvider] Falha ao enviar comando de navega\xE7\xE3o:", msg);
+            return { success: false, error: msg };
           }
         }
         return this.controlMedia(deviceId, command, extra.value);
       }
       async controlMedia(deviceId, action, value) {
-        const domain = deviceId.split(".")[0];
+        const normalizedAction = typeof action === "string" ? action.trim().toLowerCase() : "";
         const serviceMap = {
           play: "media_play",
           pause: "media_pause",
+          play_pause: "media_play_pause",
           stop: "media_stop",
           next: "media_next_track",
           previous: "media_previous_track",
@@ -1855,58 +3024,104 @@ var require_homeAssistant = __commonJS({
           volume_down: "volume_down"
         };
         const allowedActions = /* @__PURE__ */ new Set([...Object.keys(serviceMap), "volume", "mute", "unmute", "source"]);
-        if (typeof action !== "string" || !allowedActions.has(action)) {
+        if (!normalizedAction || !allowedActions.has(normalizedAction)) {
           return { success: false, error: `A\xE7\xE3o de m\xEDdia inv\xE1lida: ${action}` };
         }
-        if (action === "volume" && value !== void 0) {
-          const level = Number(value) / 100;
-          if (!Number.isFinite(level)) {
-            return { success: false, error: `N\xEDvel de volume inv\xE1lido: ${value}` };
+        try {
+          if (normalizedAction === "volume" && value !== void 0) {
+            const level = Number(value) / 100;
+            if (!Number.isFinite(level)) {
+              return { success: false, error: `N\xEDvel de volume inv\xE1lido: ${value}` };
+            }
+            return await this._post("/api/services/media_player/volume_set", {
+              entity_id: deviceId,
+              volume_level: Math.max(0, Math.min(1, level))
+            }, { idempotent: true });
           }
-          return this._post("/api/services/media_player/volume_set", {
-            entity_id: deviceId,
-            volume_level: Math.max(0, Math.min(1, level))
-          });
+          if (normalizedAction === "mute") {
+            return await this._post("/api/services/media_player/volume_mute", {
+              entity_id: deviceId,
+              is_volume_muted: true
+            }, { idempotent: true });
+          }
+          if (normalizedAction === "unmute") {
+            return await this._post("/api/services/media_player/volume_mute", {
+              entity_id: deviceId,
+              is_volume_muted: false
+            }, { idempotent: true });
+          }
+          if (normalizedAction === "source" && value) {
+            return await this._post("/api/services/media_player/select_source", {
+              entity_id: deviceId,
+              source: value
+            }, { idempotent: true });
+          }
+          const service = serviceMap[normalizedAction];
+          if (!service) {
+            return { success: false, error: `A\xE7\xE3o de m\xEDdia inv\xE1lida: ${action}` };
+          }
+          return await this._post(`/api/services/media_player/${service}`, { entity_id: deviceId });
+        } catch (err) {
+          this._handleRequestFailure(err);
+          return { success: false, error: err?.message || String(err) };
         }
-        if (action === "mute") {
-          return this._post("/api/services/media_player/volume_mute", { entity_id: deviceId, is_volume_muted: true });
-        }
-        if (action === "unmute") {
-          return this._post("/api/services/media_player/volume_mute", { entity_id: deviceId, is_volume_muted: false });
-        }
-        if (action === "source" && value) {
-          return this._post("/api/services/media_player/select_source", { entity_id: deviceId, source: value });
-        }
-        const service = serviceMap[action];
-        if (!service) {
-          return { success: false, error: `A\xE7\xE3o de m\xEDdia inv\xE1lida: ${action}` };
-        }
-        return this._post(`/api/services/${domain}/${service}`, { entity_id: deviceId });
       }
       async setClimate(deviceId, temperature, hvacMode) {
-        if ((temperature === void 0 || temperature === null || temperature === "") && !hvacMode) {
+        const hasTemp = temperature !== void 0 && temperature !== null && temperature !== "";
+        const modeRaw = typeof hvacMode === "string" ? hvacMode.trim() : hvacMode;
+        const hasMode = modeRaw !== void 0 && modeRaw !== null && modeRaw !== "";
+        if (!hasTemp && !hasMode) {
           return { success: false, error: "Informe a temperatura ou o modo de opera\xE7\xE3o do clima." };
         }
-        const results = [];
-        if (temperature !== void 0 && temperature !== null) {
-          const tempNum = Number(temperature);
+        const cached = this.cachedDevices.get(deviceId);
+        let tempNum = null;
+        if (hasTemp) {
+          tempNum = Number(temperature);
           if (!Number.isFinite(tempNum)) {
             return { success: false, error: `Temperatura inv\xE1lida: ${temperature}` };
           }
-          const res = await this._post("/api/services/climate/set_temperature", {
-            entity_id: deviceId,
-            temperature: tempNum
-          });
-          results.push(res);
+          const minTemp = Number.isFinite(Number(cached?.state?.minTemp)) ? Number(cached.state.minTemp) : 5;
+          const maxTemp = Number.isFinite(Number(cached?.state?.maxTemp)) ? Number(cached.state.maxTemp) : 35;
+          if (tempNum < minTemp || tempNum > maxTemp) {
+            return { success: false, error: `Temperatura fora da faixa permitida (${minTemp}\u2013${maxTemp}\xB0C): ${temperature}` };
+          }
+          const step = Number(cached?.state?.targetTempStep);
+          if (Number.isFinite(step) && step > 0) {
+            const steps = (tempNum - minTemp) / step;
+            if (Math.abs(steps - Math.round(steps)) > 1e-6) {
+              return { success: false, error: `Temperatura deve seguir o passo de ${step}\xB0C do termostato: ${temperature}` };
+            }
+          }
         }
-        if (hvacMode) {
-          const res = await this._post("/api/services/climate/set_hvac_mode", {
-            entity_id: deviceId,
-            hvac_mode: hvacMode
-          });
-          results.push(res);
+        let mode = null;
+        if (hasMode) {
+          mode = String(modeRaw).trim().toLowerCase();
+          const modes = Array.isArray(cached?.state?.hvacModes) ? cached.state.hvacModes.map((m) => String(m).toLowerCase()) : [];
+          if (modes.length > 0 && !modes.includes(mode)) {
+            return { success: false, error: `Modo de clima inv\xE1lido: ${hvacMode}. Modos suportados: ${modes.join(", ")}` };
+          }
         }
-        return { success: true, results };
+        const results = [];
+        try {
+          if (hasTemp) {
+            const res = await this._post("/api/services/climate/set_temperature", {
+              entity_id: deviceId,
+              temperature: tempNum
+            }, { idempotent: true });
+            results.push(res);
+          }
+          if (hasMode) {
+            const res = await this._post("/api/services/climate/set_hvac_mode", {
+              entity_id: deviceId,
+              hvac_mode: mode
+            }, { idempotent: true });
+            results.push(res);
+          }
+          return { success: true, results };
+        } catch (err) {
+          this._handleRequestFailure(err);
+          return { success: false, error: err?.message || String(err) };
+        }
       }
       async callService(domain, service, data = {}) {
         if (!this.connected && (!this.url || !this.token)) {
@@ -1919,98 +3134,117 @@ var require_homeAssistant = __commonJS({
         if (typeof service !== "string" || !SAFE_PATH_RE.test(service)) {
           throw new Error("Servi\xE7o inv\xE1lido. Use apenas letras min\xFAsculas e underscore (ex.: turn_on, select_source).");
         }
-        if ((service === "turn_on" || service === "turn_off") && typeof data?.entity_id === "string") {
+        const epoch = this._epoch;
+        const isOptimistic = (service === "turn_on" || service === "turn_off") && typeof data?.entity_id === "string";
+        let pessimisticSnapshot = null;
+        let previousOn;
+        let pessimisticEntry = null;
+        if (isOptimistic) {
+          pessimisticEntry = this._getOrCreateCommandEntry(data.entity_id);
+          previousOn = this.cachedDevices.get(data.entity_id)?.state?.on;
+          pessimisticSnapshot = this._snapshotRelevantState(data.entity_id);
           this._applyOptimisticDeviceState(data.entity_id, service === "turn_on", data);
         }
-        const res = await this._post(`/api/services/${domain}/${service}`, data);
-        this._transientErrCount = 0;
-        if (!this.connected) {
-          this._setConnected(true);
+        try {
+          const res = await this._post(`/api/services/${domain}/${service}`, data);
+          if (epoch !== this._epoch || this._isDisconnecting) {
+            const err = new Error("Home Assistant desconectado");
+            err.code = "ha_disconnected";
+            throw err;
+          }
+          this._transientErrCount = 0;
+          if (!this.connected) {
+            this._setConnected(true);
+          }
+          return res;
+        } catch (err) {
+          this._handleRequestFailure(err);
+          if (isOptimistic && epoch === this._epoch && !this._isDisconnecting && err?.code !== "ha_disconnected") {
+            this._restoreDeviceStateSnapshot(data.entity_id, pessimisticEntry, pessimisticSnapshot, previousOn);
+          }
+          throw err;
         }
-        return res;
       }
       _normalizeEntity(state) {
-        const domain = state.entity_id?.split(".")[0];
-        const domainInfo = HA_DOMAINS[domain] || { name: domain, icon: "help" };
-        const attrs = state.attributes || {};
-        const rawState = String(state.state || "").toLowerCase().trim();
-        let isOn = false;
-        if (domain === "light" || domain === "switch" || domain === "fan" || domain === "automation" || domain === "remote" || domain === "input_boolean") {
-          isOn = rawState === "on" || rawState === "home" || rawState === "active";
-        } else if (domain === "climate") {
-          isOn = rawState !== "off" && rawState !== "unavailable" && rawState !== "unknown";
-        } else if (domain === "media_player") {
-          isOn = rawState !== "off" && rawState !== "standby" && rawState !== "unavailable" && rawState !== "unknown";
-        } else if (domain === "lock") {
-          isOn = rawState === "unlocked" || rawState === "unlocking";
-        } else if (domain === "cover") {
-          isOn = rawState === "open" || rawState === "opening";
-        } else if (domain === "vacuum") {
-          isOn = rawState === "cleaning" || rawState === "returning" || rawState === "on";
-        } else if (domain === "sensor" || domain === "sun" || domain === "weather") {
-          isOn = false;
-        } else {
-          isOn = rawState === "on" || rawState === "home" || rawState === "open" || rawState === "playing" || rawState === "active" || rawState !== "off" && rawState !== "unavailable" && rawState !== "unknown" && rawState !== "standby" && rawState !== "closed" && rawState !== "locked";
-        }
+        const entityId = state?.entity_id || "";
+        const domain = entityId.split(".")[0];
+        const domainInfo = HA_DOMAINS[domain] || { name: domain, icon: "help", services: [] };
+        const attrs = state?.attributes || {};
+        const rawState = String(state?.state || "").toLowerCase().trim();
+        const isOn = mapDomainOn(domain, rawState);
         const normalized = {
-          id: state.entity_id,
-          name: attrs.friendly_name || state.entity_id,
+          id: entityId,
+          name: attrs.friendly_name || entityId,
           type: domainInfo.name,
           domain,
           icon: domainInfo.icon,
           provider: this.name,
-          room: this._areaByEntity.get(state.entity_id) || attrs.area_id || attrs.area || "",
+          providerType: this.type,
+          room: this._areaByEntity.get(entityId) || attrs.area_id || attrs.area || "",
           online: rawState !== "unavailable" && rawState !== "unknown",
           state: {
             on: isOn,
-            rawState: state.state
+            rawState: state?.state
           },
           attributes: {
             deviceClass: attrs.device_class || null,
             unitOfMeasurement: attrs.unit_of_measurement || null,
-            haIcon: attrs.icon || null
+            haIcon: attrs.icon || null,
+            supported: Array.isArray(domainInfo.services) ? domainInfo.services.slice() : []
           }
         };
         if (domain === "light") {
-          const prevBrightness = this.cachedDevices?.get?.(state.entity_id)?.state?.brightness;
           const supportedModes = attrs.supported_color_modes;
-          const supportsBrightness = Array.isArray(supportedModes) ? supportedModes.some((m) => m !== "onoff") : attrs.supported_features !== void 0 ? Boolean(Number(attrs.supported_features) & 1) : true;
-          const hasBrightness = attrs.brightness !== void 0 && attrs.brightness !== null;
-          normalized.state.brightness = hasBrightness ? Math.round(attrs.brightness / 255 * 100) : prevBrightness ?? (supportsBrightness ? 100 : null);
-          normalized.state.colorTemp = attrs.color_temp || null;
-          normalized.state.colorTempKelvin = attrs.color_temp_kelvin || (attrs.color_temp ? Math.round(1e6 / attrs.color_temp) : null);
+          const supportsBrightness = Array.isArray(supportedModes) ? supportedModes.some((m) => m !== "onoff") : attrs.supported_features !== void 0 ? Boolean(Number(attrs.supported_features) & 1) : false;
+          const brightnessRaw = attrs.brightness;
+          const hasBrightness = brightnessRaw !== void 0 && brightnessRaw !== null && Number.isFinite(Number(brightnessRaw));
+          normalized.state.brightness = hasBrightness ? Math.max(0, Math.min(100, Math.round(Number(brightnessRaw) / 255 * 100))) : null;
+          normalized.state.colorTemp = attrs.color_temp ?? null;
+          normalized.state.colorTempKelvin = attrs.color_temp_kelvin ?? (attrs.color_temp !== void 0 && attrs.color_temp !== null && Number(attrs.color_temp) > 0 ? Math.round(1e6 / Number(attrs.color_temp)) : null);
           let rgb = null;
           if (Array.isArray(attrs.rgb_color) && attrs.rgb_color.length === 3) {
-            rgb = attrs.rgb_color;
+            rgb = attrs.rgb_color.slice();
           }
           normalized.state.rgbColor = rgb;
           normalized.state.hexColor = rgb ? `#${rgb[0].toString(16).padStart(2, "0")}${rgb[1].toString(16).padStart(2, "0")}${rgb[2].toString(16).padStart(2, "0")}` : null;
-          normalized.attributes.supported = domainInfo.services;
+          if (Array.isArray(supportedModes)) {
+            normalized.attributes.supported_color_modes = supportedModes.slice();
+          }
+          normalized.attributes.dimmable = supportsBrightness;
         } else if (domain === "climate") {
           normalized.state.temperature = attrs.current_temperature ?? null;
           normalized.state.targetTemperature = attrs.temperature ?? null;
-          normalized.state.hvacMode = state.state;
-          normalized.state.hvacModes = attrs.hvac_modes || [];
-          normalized.attributes.supported = domainInfo.services;
+          normalized.state.hvacMode = state?.state ?? null;
+          normalized.state.hvacModes = Array.isArray(attrs.hvac_modes) ? attrs.hvac_modes.slice() : [];
+          if (attrs.min_temp !== void 0 && Number.isFinite(Number(attrs.min_temp))) {
+            normalized.state.minTemp = Number(attrs.min_temp);
+          }
+          if (attrs.max_temp !== void 0 && Number.isFinite(Number(attrs.max_temp))) {
+            normalized.state.maxTemp = Number(attrs.max_temp);
+          }
+          if (attrs.target_temp_step !== void 0 && Number.isFinite(Number(attrs.target_temp_step))) {
+            normalized.state.targetTempStep = Number(attrs.target_temp_step);
+          }
         } else if (domain === "cover") {
           normalized.state.position = attrs.current_position ?? null;
           normalized.state.isOpen = rawState === "open" || rawState === "opening";
         } else if (domain === "sensor" || domain === "binary_sensor") {
-          normalized.state.value = state.state;
+          normalized.state.value = state?.state;
           normalized.state.unit = attrs.unit_of_measurement || "";
         } else if (domain === "lock") {
           normalized.state.locked = rawState === "locked";
         } else if (domain === "media_player") {
           normalized.state.volume = attrs.volume_level !== void 0 && attrs.volume_level !== null ? attrs.volume_level : null;
           normalized.state.isMuted = Boolean(attrs.is_volume_muted);
-          normalized.state.source = attrs.source || null;
+          normalized.state.source = attrs.source ?? null;
           normalized.state.mediaTitle = attrs.media_title || attrs.media_content_id || null;
           normalized.state.mediaArtist = attrs.media_artist || null;
           normalized.state.isPlaying = rawState === "playing";
-          normalized.attributes.source_list = attrs.source_list || [];
-          normalized.attributes.supported = domainInfo.services;
+          normalized.attributes.source_list = Array.isArray(attrs.source_list) ? attrs.source_list.slice() : [];
+        } else if (domain === "alarm_control_panel") {
+          normalized.state.alarmState = rawState || "unknown";
         } else if (domain === "sun") {
-          normalized.state.rawState = state.state;
+          normalized.state.rawState = state?.state;
           normalized.state.elevation = attrs.elevation ?? null;
           normalized.state.azimuth = attrs.azimuth ?? null;
           normalized.state.rising = attrs.rising ?? false;
@@ -2019,7 +3253,7 @@ var require_homeAssistant = __commonJS({
           normalized.attributes.next_dawn = attrs.next_dawn || null;
           normalized.attributes.next_dusk = attrs.next_dusk || null;
         } else if (domain === "weather") {
-          normalized.state.rawState = state.state;
+          normalized.state.rawState = state?.state;
           normalized.state.temperature = attrs.temperature ?? null;
           normalized.state.temperatureUnit = attrs.temperature_unit || "\xB0C";
           normalized.state.humidity = attrs.humidity ?? null;
@@ -2043,6 +3277,18 @@ var require_deviceManager = __commonJS({
     var PROVIDER_REGISTRY = {
       homeassistant: HomeAssistantProvider
     };
+    var SENSITIVE_KEY_RE2 = /(code|token|password|passwd|credential|secret)/i;
+    function redactSensitive2(value) {
+      if (Array.isArray(value)) return value.map(redactSensitive2);
+      if (value && typeof value === "object") {
+        const out = {};
+        for (const [key, val] of Object.entries(value)) {
+          out[key] = SENSITIVE_KEY_RE2.test(key) ? "[REDACTED]" : redactSensitive2(val);
+        }
+        return out;
+      }
+      return value;
+    }
     var DeviceManager = class extends EventEmitter {
       constructor() {
         super();
@@ -2050,6 +3296,14 @@ var require_deviceManager = __commonJS({
         this._lastErrorLogged = /* @__PURE__ */ new Map();
         this._lastConnectFail = /* @__PURE__ */ new Map();
         this._registerQueue = Promise.resolve();
+      }
+      _warnThrottled(key, message, detail, intervalMs = 6e4) {
+        const now = Date.now();
+        const last = this._lastErrorLogged.get(key) || 0;
+        if (now - last < intervalMs) return;
+        this._lastErrorLogged.set(key, now);
+        if (detail !== void 0) console.warn(message, detail);
+        else console.warn(message);
       }
       async registerProvider(type, config = {}) {
         const run = this._registerQueue.then(
@@ -2086,7 +3340,16 @@ var require_deviceManager = __commonJS({
               return { success: false, error: err.message, code: err.code || "ha_error" };
             }
           }
-          await existing.disconnect();
+          const currentUrl = existing?.url ? String(existing.url).trim().replace(/\/+$/, "") : "";
+          this._warnThrottled(
+            `single_connection:${type}`,
+            `[DeviceManager] J\xE1 existe uma conex\xE3o ${type} ativa${currentUrl ? ` (${currentUrl})` : ""}; registro excedente ignorado. Desconecte a conex\xE3o atual antes de registrar outra.`
+          );
+          return {
+            success: false,
+            code: "ha_single_connection",
+            error: "J\xE1 existe uma conex\xE3o Home Assistant ativa. Desconecte-a antes de registrar outra conex\xE3o (conex\xE3o \xFAnica)."
+          };
         }
         const provider = new ProviderClass(config);
         if (typeof provider.on === "function") {
@@ -2103,11 +3366,11 @@ var require_deviceManager = __commonJS({
           result = await provider.connect();
         } catch (err) {
           this._lastConnectFail.set(type, Date.now());
-          const last = this._lastErrorLogged.get(type) || 0;
-          if (Date.now() - last > 6e4) {
-            console.warn(`[DeviceManager] Connect offline/error for ${type}:`, err.message);
-            this._lastErrorLogged.set(type, Date.now());
-          }
+          this._warnThrottled(
+            `connect:${type}`,
+            `[DeviceManager] Connect offline/error for ${type}:`,
+            err.message
+          );
           result = { success: false, error: err.message, code: err.code || "ha_error" };
         }
         return result;
@@ -2115,8 +3378,14 @@ var require_deviceManager = __commonJS({
       async unregisterProvider(type) {
         const provider = this.providers.get(type);
         if (provider) {
-          await provider.disconnect();
-          this.providers.delete(type);
+          try {
+            await provider.disconnect();
+          } finally {
+            if (typeof provider.removeAllListeners === "function") {
+              provider.removeAllListeners();
+            }
+            this.providers.delete(type);
+          }
         }
         return { success: true };
       }
@@ -2132,7 +3401,11 @@ var require_deviceManager = __commonJS({
             const devices = await provider.listDevices();
             allDevices.push(...devices);
           } catch (err) {
-            console.warn(`[DeviceManager] Erro ao listar devices de ${provider.name}:`, err.message);
+            this._warnThrottled(
+              `list_devices:${provider.type || provider.name || "provider"}`,
+              `[DeviceManager] Erro ao listar devices de ${provider.name}:`,
+              err.message
+            );
           }
         }
         return allDevices;
@@ -2187,16 +3460,37 @@ var require_deviceManager = __commonJS({
         if (providerType) {
           const provider = this.providers.get(providerType);
           if (!provider) throw new Error(`Provider ${providerType} n\xE3o encontrado`);
-          return provider.callService(domain, service, data);
+          if (typeof provider.callService !== "function") {
+            throw new Error(`Provider ${providerType} n\xE3o suporta chamadas de servi\xE7o`);
+          }
+          try {
+            return await provider.callService(domain, service, data);
+          } catch (err) {
+            this._warnThrottled(
+              `call_service:${providerType}`,
+              `[DeviceManager] Falha ao chamar ${domain}.${service}:`,
+              { data: redactSensitive2(data), error: err?.message || String(err) }
+            );
+            throw err;
+          }
         }
+        let firstError = null;
         for (const provider of this.providers.values()) {
           if (typeof provider.callService === "function") {
             try {
               return await provider.callService(domain, service, data);
-            } catch {
+            } catch (err) {
+              firstError = err;
+              this._warnThrottled(
+                `call_service:${provider.type || provider.name || "provider"}`,
+                `[DeviceManager] Falha ao chamar ${domain}.${service}:`,
+                { data: redactSensitive2(data), error: err?.message || String(err) }
+              );
+              break;
             }
           }
         }
+        if (firstError) throw firstError;
         throw new Error("Nenhum provider respondeu ao servi\xE7o");
       }
       getStatus() {
@@ -2204,7 +3498,12 @@ var require_deviceManager = __commonJS({
         let anyConnected = false;
         let lastError = null;
         for (const [type, provider] of this.providers.entries()) {
-          statuses[type] = { connected: provider.connected, name: provider.name, error: provider.lastError || null };
+          statuses[type] = {
+            connected: provider.connected,
+            name: provider.name,
+            type: provider.type || type,
+            error: provider.lastError || null
+          };
           if (provider.connected) anyConnected = true;
           if (provider.lastError) lastError = provider.lastError;
         }
@@ -2215,17 +3514,43 @@ var require_deviceManager = __commonJS({
         };
       }
       async disconnectAll() {
-        for (const [type, provider] of this.providers.entries()) {
-          await provider.disconnect();
+        for (const [type, provider] of Array.from(this.providers.entries())) {
+          try {
+            await provider.disconnect();
+          } catch (err) {
+            this._warnThrottled(
+              `disconnect:${type}`,
+              `[DeviceManager] Erro ao desconectar ${type}:`,
+              err?.message || String(err)
+            );
+          } finally {
+            if (typeof provider.removeAllListeners === "function") {
+              provider.removeAllListeners();
+            }
+          }
         }
         this.providers.clear();
       }
       _resolveProvider(deviceId, providerType) {
-        if (providerType) return this.providers.get(providerType);
-        for (const provider of this.providers.values()) {
-          if (provider.cachedDevices?.has(deviceId)) return provider;
+        if (providerType) {
+          const provider = this.providers.get(providerType);
+          if (!provider) return null;
+          if (provider.cachedDevices instanceof Map && !provider.cachedDevices.has(deviceId)) {
+            return null;
+          }
+          return provider;
         }
-        return this.providers.values().next().value || null;
+        const providers = Array.from(this.providers.values());
+        const owners = providers.filter(
+          (provider) => provider.cachedDevices instanceof Map && provider.cachedDevices.has(deviceId)
+        );
+        if (owners.length === 1) return owners[0];
+        if (owners.length > 1) return null;
+        if (providers.length === 1) {
+          const only = providers[0];
+          if (!(only.cachedDevices instanceof Map)) return only;
+        }
+        return null;
       }
     };
     DeviceManager.PROVIDER_REGISTRY = PROVIDER_REGISTRY;
@@ -2246,6 +3571,7 @@ var require_src = __commonJS({
     var { resolveBridge: resolveBridge2 } = require_sdk_backend();
     var HomeAssistantAuth = require_haAuth();
     var DeviceManager = require_deviceManager();
+    var { normalizeBaseUrl } = require_constants();
     var MomAIHomeConnector = class extends EventEmitter {
       constructor(options = {}) {
         super();
@@ -2256,6 +3582,8 @@ var require_src = __commonJS({
         this.connections = [];
         this.lastCredentials = null;
         this._mutex = Promise.resolve();
+        this._ensureConnectedPromise = null;
+        this._ensureConnectedPromiseKey = null;
         this._attachedBridge = null;
         this._lastWarnTs = 0;
         this.tokenManager = new TokenManager(options.bridge || null);
@@ -2303,10 +3631,18 @@ var require_src = __commonJS({
       async init(momai2) {
         this._tokens(momai2);
         const conns = await this.tokenManager.listConnections();
+        const seenProviderTypes = /* @__PURE__ */ new Set();
         for (const conn of conns) {
           try {
             const full = await this.tokenManager.getConnection(conn.id);
             if (!full || !full.config) continue;
+            if (seenProviderTypes.has(full.providerType)) {
+              this._warn(
+                `[MomAIHomeConnector] Conex\xE3o excedente ignorada (conex\xE3o \xFAnica por provider): ${conn.id} (${full.providerType})`
+              );
+              continue;
+            }
+            seenProviderTypes.add(full.providerType);
             if (!this.connections.some((c) => c.id === full.id)) {
               this.connections.push({ id: full.id, type: full.providerType, name: full.name, email: full.email });
             }
@@ -2338,15 +3674,16 @@ var require_src = __commonJS({
       }
       async ensureConnected(momai2) {
         if (momai2) this._tokens(momai2);
+        const flightKey = momai2 || null;
+        if (this._ensureConnectedPromise && this._ensureConnectedPromiseKey === flightKey) {
+          return this._ensureConnectedPromise;
+        }
         const status = this.devices.getStatus();
         const haProvider = this.devices?.providers?.get?.("homeassistant") || status?.providers?.homeassistant;
         if (this.isConnected && this.connections.length > 0 && status.connected && haProvider?.connected) {
           return this.getStatus();
         }
-        if (this._ensureConnectedPromise && this.connections.length > 0) {
-          return this._ensureConnectedPromise;
-        }
-        this._ensureConnectedPromise = this._withLock(async () => {
+        const attempt = this._withLock(async () => {
           if (momai2) this._tokens(momai2);
           const currentStatus = this.devices.getStatus();
           const currentHaProvider = this.devices?.providers?.get?.("homeassistant") || currentStatus?.providers?.homeassistant;
@@ -2360,31 +3697,37 @@ var require_src = __commonJS({
                 this.isConnected = true;
                 return this.getStatus();
               }
-            } catch {
+            } catch (err) {
+              this._warn("[MomAIHomeConnector] Falha ao reconectar provider Home Assistant:", err.message);
             }
             return this.getStatus();
           }
           if (!currentHaProvider || this.connections.length === 0) {
-            await this.init(momai2).catch(() => {
+            await this.init(momai2).catch((err) => {
+              this._warn("[MomAIHomeConnector] Falha no init durante ensureConnected:", err.message);
             });
           }
           return this.getStatus();
-        }).finally(() => {
-          this._ensureConnectedPromise = null;
         });
-        return this._ensureConnectedPromise;
+        this._ensureConnectedPromise = attempt;
+        this._ensureConnectedPromiseKey = flightKey;
+        const clearIfCurrent = () => {
+          if (this._ensureConnectedPromise === attempt) {
+            this._ensureConnectedPromise = null;
+            this._ensureConnectedPromiseKey = null;
+          }
+        };
+        attempt.then(clearIfCurrent, clearIfCurrent);
+        return attempt;
       }
       async connectToHomeAssistant(url, token, name, momai2) {
         if (!url || !token) throw new Error("URL e token do Home Assistant s\xE3o obrigat\xF3rios");
-        url = String(url).trim().replace(/\/+$/, "");
+        url = normalizeBaseUrl(String(url));
         token = String(token).trim();
-        const parsedUrl = new URL(url);
-        if (!["http:", "https:"].includes(parsedUrl.protocol) || parsedUrl.username || parsedUrl.password) {
-          throw new Error("A URL deve usar HTTP ou HTTPS e n\xE3o pode conter credenciais");
-        }
         this._tokens(momai2);
         const displayName = name || "Home Assistant";
-        await this.disconnectAll(momai2).catch(() => {
+        await this.disconnectAll(momai2).catch((err) => {
+          this._warn("[MomAIHomeConnector] Falha ao desconectar conex\xF5es antigas:", err?.message || err);
         });
         this.auth.setCredentials(url, token);
         const connectionId = "ha_" + Date.now();
@@ -2414,7 +3757,8 @@ var require_src = __commonJS({
         );
         this.lastCredentials = { url, token, name: displayName };
         const entities = await this.devices.listDevices("homeassistant");
-        await this.tokenManager.cacheEntities(connectionId, entities).catch(() => {
+        await this.tokenManager.cacheEntities(connectionId, entities).catch((err) => {
+          this._warn("[MomAIHomeConnector] Falha ao salvar cache de entidades:", err?.message || err);
         });
         if (!this.connections.some((c) => c.id === connectionId)) {
           this.connections.push({ id: connectionId, type: "homeassistant", name: displayName, email: "local" });
@@ -2432,7 +3776,8 @@ var require_src = __commonJS({
           if (savedConnection?.config) {
             return { url: savedConnection.config.url || "", token: savedConnection.config.token || "", name: savedConnection.name || "" };
           }
-        } catch {
+        } catch (err) {
+          this._warn("[MomAIHomeConnector] Falha ao ler \xFAltima conex\xE3o:", err?.message || err);
         }
         if (this.lastCredentials && (this.lastCredentials.url || this.lastCredentials.token)) {
           return { url: this.lastCredentials.url || "", token: this.lastCredentials.token || "", name: this.lastCredentials.name || "" };
@@ -2442,7 +3787,8 @@ var require_src = __commonJS({
           if (savedTokenCreds && (savedTokenCreds.url || savedTokenCreds.token)) {
             return { url: savedTokenCreds.url || "", token: savedTokenCreds.token || "", name: savedTokenCreds.name || "" };
           }
-        } catch {
+        } catch (err) {
+          this._warn("[MomAIHomeConnector] Falha ao ler credenciais salvas:", err?.message || err);
         }
         return { url: "", token: "", name: "" };
       }
@@ -2455,7 +3801,8 @@ var require_src = __commonJS({
               const cached = await this.tokenManager.getCachedEntities(connectionId || conns[0].id);
               if (cached && cached.length > 0) return cached;
             }
-          } catch {
+          } catch (err) {
+            this._warn("[MomAIHomeConnector] Falha ao ler dispositivos do cache:", err?.message || err);
           }
           return [];
         }
@@ -2472,7 +3819,8 @@ var require_src = __commonJS({
               const cached = await this.tokenManager.getCachedEntities(c.id);
               if (cached && cached.length > 0) return cached;
             }
-          } catch {
+          } catch (err) {
+            this._warn("[MomAIHomeConnector] Falha ao ler cache de dispositivos:", err?.message || err);
           }
         }
         return devices;
@@ -2480,10 +3828,12 @@ var require_src = __commonJS({
       async syncDevices(connectionId) {
         const devices = await this.getDevices(connectionId);
         if (connectionId && devices.length > 0) {
-          await this.tokenManager.cacheEntities(connectionId, devices).catch(() => {
+          await this.tokenManager.cacheEntities(connectionId, devices).catch((err) => {
+            this._warn("[MomAIHomeConnector] Falha ao atualizar cache de dispositivos:", err?.message || err);
           });
         } else if (this.connections.length === 1 && devices.length > 0) {
-          await this.tokenManager.cacheEntities(this.connections[0].id, devices).catch(() => {
+          await this.tokenManager.cacheEntities(this.connections[0].id, devices).catch((err) => {
+            this._warn("[MomAIHomeConnector] Falha ao atualizar cache de dispositivos:", err?.message || err);
           });
         }
         return devices;
@@ -2526,13 +3876,16 @@ var require_src = __commonJS({
       async disconnectAll(momai2) {
         this._tokens(momai2);
         await this.devices.disconnectAll();
-        await this.tokenManager.deactivateAllConnections().catch(() => {
+        await this.tokenManager.deactivateAllConnections().catch((err) => {
+          this._warn("[MomAIHomeConnector] Falha ao desativar auto-conex\xE3o:", err?.message || err);
         });
-        await this.tokenManager.clearLastCredentials().catch(() => {
+        await this.tokenManager.clearLastCredentials().catch((err) => {
+          this._warn("[MomAIHomeConnector] Falha ao limpar credenciais transit\xF3rias:", err?.message || err);
         });
         try {
           await this.tokenManager.setLastCredentials(null);
-        } catch {
+        } catch (err) {
+          this._warn("[MomAIHomeConnector] Falha ao persistir limpeza de credenciais:", err?.message || err);
         }
         this.connections = [];
         this.lastCredentials = null;
@@ -2623,10 +3976,6 @@ var init_device = __esm({
 // runtime.ts
 var path = require("path");
 var fs = require("fs");
-try {
-  require("dotenv").config({ path: path.join(__dirname, ".env") });
-} catch (e) {
-}
 var dataDir = process.env.MOMAI_NODE_CORE_DATA_DIR || process.env.MOMAI_DATA_DIR || path.join(__dirname, "data");
 var connector = require_src();
 var { getOverlaySizeForDomain: getOverlaySizeForDomain2 } = (init_device(), __toCommonJS(device_exports));
@@ -2637,11 +3986,20 @@ function safeSend(msg) {
     console.warn("[runtime] Erro ao enviar mensagem ao host:", err && err.message ? err.message : err);
   }
 }
+var shuttingDown = false;
+var syncInterval = null;
+var hbInterval = null;
+var lastStateMap = /* @__PURE__ */ new Map();
+var pendingStateEvents = /* @__PURE__ */ new Map();
 process.on("uncaughtException", (err) => {
-  console.error("[runtime] Erro n\xE3o tratado no worker (continuando):", err);
+  console.error("[runtime] Erro n\xE3o tratado no worker (encerrando):", err);
+  safeSend({ type: "log", message: `[runtime] Erro n\xE3o tratado: ${err && err.message ? err.message : err}` });
+  shutdownRuntime(1, err);
 });
 process.on("unhandledRejection", (reason) => {
-  console.error("[runtime] Rejei\xE7\xE3o n\xE3o tratada no worker (continuando):", reason);
+  console.error("[runtime] Rejei\xE7\xE3o n\xE3o tratada no worker (encerrando):", reason);
+  safeSend({ type: "log", message: `[runtime] Rejei\xE7\xE3o n\xE3o tratada: ${reason && reason.message ? reason.message : reason}` });
+  shutdownRuntime(1, reason instanceof Error ? reason : new Error(String(reason)));
 });
 var ready = false;
 var ACTIONS_STORAGE_KEY = "actions-state_changed";
@@ -2650,8 +4008,78 @@ if (typeof process.send === "function") connector.attachBridge(getWorkerBridge()
 function getIpcStorage() {
   return resolveBridge();
 }
+function cleanupRuntimeResources(abortError) {
+  if (syncInterval) {
+    clearInterval(syncInterval);
+    syncInterval = null;
+  }
+  if (hbInterval) {
+    clearInterval(hbInterval);
+    hbInterval = null;
+  }
+  for (const pending of pendingStateEvents.values()) {
+    if (pending && pending.timer) clearTimeout(pending.timer);
+  }
+  pendingStateEvents.clear();
+  try {
+    const bridge = resolveBridge();
+    if (bridge && typeof bridge.abortAll === "function") {
+      bridge.abortAll(abortError || new Error("runtime shutdown"));
+    }
+  } catch (err) {
+    console.warn("[runtime] Erro ao abortar IPC pendente:", err && err.message ? err.message : err);
+  }
+}
+function shutdownRuntime(code = 0, reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  cleanupRuntimeResources(reason instanceof Error ? reason : new Error(reason ? String(reason) : "runtime shutdown"));
+  process.exit(code);
+}
+var MAX_ACTIONS = 100;
+var MAX_ACTION_ID_LENGTH = 128;
+var MAX_ACTION_TARGET_LENGTH = 128;
+var MAX_ACTION_TOOL_LENGTH = 64;
+var MAX_ACTION_WHEN_VALUE_LENGTH = 128;
+var MAX_ACTION_ARGS_BYTES = 16 * 1024;
+var SAFE_ACTION_TARGET_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+var SAFE_ACTION_TOOL_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+var ACTION_WHEN_KEYS = /* @__PURE__ */ new Set(["device", "room", "state", "domain"]);
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
 function isValidAction(act) {
-  return act && typeof act === "object" && typeof act.target === "string" && act.target.trim().length > 0;
+  if (!isPlainObject(act)) return false;
+  if (typeof act.target !== "string" || act.target.trim().length === 0) return false;
+  const target = act.target.trim();
+  if (target.length > MAX_ACTION_TARGET_LENGTH || !SAFE_ACTION_TARGET_RE.test(target)) return false;
+  if (typeof act.tool !== "string" || act.tool.trim().length === 0) return false;
+  const tool = act.tool.trim();
+  if (tool.length > MAX_ACTION_TOOL_LENGTH || !SAFE_ACTION_TOOL_RE.test(tool)) return false;
+  if (act.id !== void 0) {
+    if (typeof act.id !== "string" || act.id.trim().length === 0 || act.id.trim().length > MAX_ACTION_ID_LENGTH) return false;
+  }
+  if (act.args !== void 0) {
+    if (!isPlainObject(act.args)) return false;
+    try {
+      const serialized = JSON.stringify(act.args);
+      if (typeof serialized !== "string" || serialized.length > MAX_ACTION_ARGS_BYTES) return false;
+    } catch {
+      return false;
+    }
+  }
+  if (act.when !== void 0) {
+    if (!isPlainObject(act.when)) return false;
+    const keys = Object.keys(act.when);
+    if (keys.length > ACTION_WHEN_KEYS.size) return false;
+    for (const key of keys) {
+      if (!ACTION_WHEN_KEYS.has(key)) return false;
+      const value = act.when[key];
+      if (value === void 0 || value === null) continue;
+      if (typeof value !== "string" || value.length > MAX_ACTION_WHEN_VALUE_LENGTH) return false;
+    }
+  }
+  return true;
 }
 function legacyActionsConfigFiles() {
   return [
@@ -2699,25 +4127,92 @@ async function init() {
       safeSend({ type: "log", message: `Background connect error: ${err.message}` });
     });
   } catch (err) {
-    ready = true;
-    safeSend({ type: "ready" });
+    ready = false;
+    console.error("[runtime] Falha ao inicializar worker:", err);
+    safeSend({ type: "log", message: `[runtime] Falha ao inicializar: ${err && err.message ? err.message : err}` });
   }
 }
 init().catch((err) => console.warn("[runtime] Auto-init error:", err));
-var lastStateMap = /* @__PURE__ */ new Map();
 var LAST_STATE_MAX = 5e3;
-function recordLastState(entityId, deviceState, isOptimistic = false) {
-  const now = Date.now();
-  const last = lastStateMap.get(entityId);
-  if (!isOptimistic && last && last.state === deviceState && now - last.timestamp < 800) {
-    return false;
-  }
-  lastStateMap.set(entityId, { state: deviceState, timestamp: now });
+var STATE_DEDUP_WINDOW_MS = 800;
+function touchLastState(entityId, stateKey, timestamp) {
+  if (lastStateMap.has(entityId)) lastStateMap.delete(entityId);
+  lastStateMap.set(entityId, { state: stateKey, timestamp });
   if (lastStateMap.size > LAST_STATE_MAX) {
     const oldest = lastStateMap.keys().next().value;
-    if (oldest !== void 0) lastStateMap.delete(oldest);
+    if (oldest !== void 0) {
+      lastStateMap.delete(oldest);
+      const pending = pendingStateEvents.get(oldest);
+      if (pending && pending.timer) clearTimeout(pending.timer);
+      pendingStateEvents.delete(oldest);
+    }
   }
+}
+function recordLastState(entityId, stateKey, isOptimistic = false) {
+  const now = Date.now();
+  const last = lastStateMap.get(entityId);
+  if (!isOptimistic && last && last.state === stateKey && now - last.timestamp < STATE_DEDUP_WINDOW_MS) {
+    return false;
+  }
+  touchLastState(entityId, stateKey, now);
   return true;
+}
+function buildStateChangedKey(deviceState, state) {
+  if (!state || typeof state !== "object") return deviceState;
+  const normalizePart = (value) => {
+    if (value === void 0) return null;
+    if (value === null) return null;
+    if (typeof value === "number") return Number.isFinite(value) ? value : String(value);
+    if (typeof value === "string" || typeof value === "boolean") return value;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  };
+  return JSON.stringify({
+    state: deviceState,
+    brightness: normalizePart(state.brightness),
+    color: normalizePart(state.hexColor !== void 0 ? state.hexColor : state.rgbColor),
+    colorTemp: normalizePart(state.colorTempKelvin !== void 0 ? state.colorTempKelvin : state.colorTemp),
+    temperature: normalizePart(state.targetTemperature !== void 0 ? state.targetTemperature : state.temperature),
+    hvacMode: normalizePart(state.hvacMode),
+    position: normalizePart(state.position),
+    isOpen: normalizePart(state.isOpen),
+    source: normalizePart(state.source),
+    volume: state.volume != null ? Math.round(Number(state.volume) * 100) : null,
+    muted: normalizePart(state.isMuted),
+    playing: normalizePart(state.isPlaying),
+    locked: normalizePart(state.locked),
+    raw: normalizePart(state.rawState),
+    value: normalizePart(state.value !== void 0 ? state.value : state.state)
+  });
+}
+function dispatchStateChangedEvent(eventData) {
+  const dispatchEvent = typeof momai !== "undefined" && momai && typeof momai.sendEvent === "function" ? (type, payload) => momai.sendEvent(type, payload) : (type, payload) => {
+    safeSend({ type: "event", eventType: type, data: payload });
+  };
+  dispatchEvent("state_changed", { ...eventData });
+}
+function clearPendingStateEvent(entityId) {
+  const pending = pendingStateEvents.get(entityId);
+  if (pending && pending.timer) clearTimeout(pending.timer);
+  pendingStateEvents.delete(entityId);
+}
+function scheduleStateFlush(entityId, stateKey, eventData, remainingMs) {
+  const existing = pendingStateEvents.get(entityId);
+  if (existing && existing.timer) clearTimeout(existing.timer);
+  const timer = setTimeout(() => {
+    pendingStateEvents.delete(entityId);
+    try {
+      touchLastState(entityId, stateKey, Date.now());
+      dispatchStateChangedEvent(eventData);
+    } catch (err) {
+      console.warn("[runtime] Erro ao transmitir state_changed (flush final):", err);
+    }
+  }, Math.max(1, remainingMs));
+  if (typeof timer.unref === "function") timer.unref();
+  pendingStateEvents.set(entityId, { timer, stateKey, eventData });
 }
 if (typeof connector.on === "function") {
   connector.on("state_changed", (data) => {
@@ -2725,14 +4220,9 @@ if (typeof connector.on === "function") {
       try {
         const state = data.device.state;
         const deviceState = state && typeof state === "object" ? state.on != null ? state.on ? "on" : "off" : String(state.value ?? state.state ?? "") : String(state ?? "");
-        const volumeKey = state && typeof state === "object" && state.volume != null ? `${deviceState}:v${Math.round(state.volume * 100)}` : deviceState;
+        const stateKey = buildStateChangedKey(deviceState, state);
         const entityId = data.entityId || data.device.id;
-        if (!recordLastState(entityId, volumeKey, Boolean(data.optimistic))) {
-          return;
-        }
-        const dispatchEvent = typeof momai !== "undefined" && momai && typeof momai.sendEvent === "function" ? (type, payload) => momai.sendEvent(type, payload) : (type, payload) => {
-          safeSend({ type: "event", eventType: type, data: payload });
-        };
+        const isOptimistic = Boolean(data.optimistic);
         const eventData = {
           device: data.device,
           entityId,
@@ -2740,9 +4230,15 @@ if (typeof connector.on === "function") {
           deviceState,
           deviceRoom: data.device.room || null
         };
-        dispatchEvent("state_changed", {
-          ...eventData
-        });
+        const now = Date.now();
+        const last = lastStateMap.get(entityId);
+        if (!isOptimistic && last && last.state === stateKey && now - last.timestamp < STATE_DEDUP_WINDOW_MS) {
+          scheduleStateFlush(entityId, stateKey, eventData, STATE_DEDUP_WINDOW_MS - (now - last.timestamp));
+          return;
+        }
+        clearPendingStateEvent(entityId);
+        touchLastState(entityId, stateKey, now);
+        dispatchStateChangedEvent(eventData);
       } catch (err) {
         console.warn("[runtime] Erro ao transmitir evento state_changed:", err);
       }
@@ -2771,7 +4267,7 @@ async function refreshDeviceCache() {
     return [];
   }
 }
-var syncInterval = setInterval(async () => {
+syncInterval = setInterval(async () => {
   if (ready && connector.isConnected) {
     await refreshDeviceCache().catch(() => {
     });
@@ -2808,83 +4304,87 @@ var tools = module.exports.tools = [
           description: "Temperatura da cor em Kelvin (ex: 2700 para luz quente, 6500 para luz fria)"
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "set_light_color",
-    description: "Mude a cor, brilho ou temperatura de cor de uma l\xE2mpada ou fita LED inteligente.",
+    description: "Mude a cor, brilho ou temperatura de cor de uma l\xE2mpada ou fita LED inteligente. Informe ao menos um par\xE2metro al\xE9m de device_name: color, brightness ou color_temp.",
     parameters: {
       type: "object",
       required: ["device_name"],
       properties: {
         device_name: {
           type: "string",
-          description: "Nome da l\xE2mpada ou grupo de luzes"
+          description: "Nome da l\xE2mpada ou grupo de luzes (obrigat\xF3rio; informe tamb\xE9m ao menos um entre color, brightness ou color_temp)"
         },
         color: {
           type: "string",
-          description: 'Nome da cor (ex: "vermelho", "azul", "verde", "amarelo", "roxo", "rosa", "laranja", "branco", "quente", "frio") ou formato HEX'
+          description: 'Nome da cor (ex: "vermelho", "azul", "verde", "amarelo", "roxo", "rosa", "laranja", "branco", "quente", "frio") ou formato HEX (opcional; ao menos um entre color, brightness ou color_temp \xE9 obrigat\xF3rio)'
         },
         brightness: {
           type: "number",
-          description: "Brilho da l\xE2mpada de 0 a 100%"
+          description: "Brilho da l\xE2mpada de 0 a 100% (opcional; ao menos um entre color, brightness ou color_temp \xE9 obrigat\xF3rio)"
         },
         color_temp: {
           type: "number",
-          description: "Temperatura da cor em Kelvin (ex: 2700K a 6500K)"
+          description: "Temperatura da cor em Kelvin (ex: 2700K a 6500K) (opcional; ao menos um entre color, brightness ou color_temp \xE9 obrigat\xF3rio)"
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "control_tv_remote",
-    description: "Controle de TV e reprodutores de m\xEDdia: comandos de controle remoto (power, volume, mute, canais, navega\xE7\xE3o), altern\xE2ncia de entrada/fonte (HDMI 1, Netflix) e reprodu\xE7\xE3o.",
+    description: "Controle de TV e reprodutores de m\xEDdia: comandos de controle remoto (power, volume, mute, canais, navega\xE7\xE3o), altern\xE2ncia de entrada/fonte (HDMI 1, Netflix) e reprodu\xE7\xE3o. Informe ao menos um par\xE2metro al\xE9m de device_name: command ou action.",
     parameters: {
       type: "object",
       required: ["device_name"],
       properties: {
         device_name: {
           type: "string",
-          description: "Nome da TV ou Media Player"
+          description: "Nome da TV ou Media Player (obrigat\xF3rio; informe tamb\xE9m command ou action)"
         },
         command: {
           type: "string",
-          description: "Bot\xE3o do controle remoto: power, volume_up, volume_down, mute, channel_up, channel_down, play, pause, home, back, up, down, left, right, select"
+          description: "Bot\xE3o do controle remoto: power, volume_up, volume_down, mute, channel_up, channel_down, play, pause, home, back, up, down, left, right, select (opcional; ao menos um entre command ou action \xE9 obrigat\xF3rio)"
         },
         action: {
           type: "string",
           enum: ["play", "pause", "stop", "next", "previous", "volume_up", "volume_down", "mute", "unmute", "source", "volume"],
-          description: "A\xE7\xE3o de m\xEDdia"
+          description: "A\xE7\xE3o de m\xEDdia (opcional; ao menos um entre command ou action \xE9 obrigat\xF3rio)"
         },
         value: {
           type: "string",
           description: 'Valor para a\xE7\xE3o (ex: n\xEDvel do volume de 0 a 100, ou nome da entrada/fonte como "HDMI 1", "Netflix")'
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "control_climate",
-    description: "Ajuste a temperatura alvo e o modo de opera\xE7\xE3o do ar condicionado ou termostato.",
+    description: "Ajuste a temperatura alvo e o modo de opera\xE7\xE3o do ar condicionado ou termostato. Informe ao menos um par\xE2metro al\xE9m de device_name: temperature ou hvac_mode.",
     parameters: {
       type: "object",
       required: ["device_name"],
       properties: {
         device_name: {
           type: "string",
-          description: "Nome do ar condicionado ou termostato"
+          description: "Nome do ar condicionado ou termostato (obrigat\xF3rio; informe tamb\xE9m temperature ou hvac_mode)"
         },
         temperature: {
           type: "number",
-          description: "Temperatura desejada em graus Celsius"
+          description: "Temperatura desejada em graus Celsius (opcional; ao menos um entre temperature ou hvac_mode \xE9 obrigat\xF3rio)"
         },
         hvac_mode: {
           type: "string",
           enum: ["cool", "heat", "fan_only", "auto", "off"],
-          description: "Modo do ar condicionado: cool (frio), heat (quente), fan_only (ventila\xE7\xE3o), auto (autom\xE1tico), off (desligado)"
+          description: "Modo do ar condicionado: cool (frio), heat (quente), fan_only (ventila\xE7\xE3o), auto (autom\xE1tico), off (desligado) (opcional; ao menos um entre temperature ou hvac_mode \xE9 obrigat\xF3rio)"
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "call_ha_service",
@@ -2906,6 +4406,32 @@ var tools = module.exports.tools = [
           description: 'Dados adicionais em JSON para o servi\xE7o (ex: { entity_id: "light.sala", rgb_color: [255,0,0] })'
         }
       }
+    },
+    permission: {
+      policy: "allow",
+      rules: [
+        {
+          id: "deny_shell_command",
+          field: "domain",
+          pattern: "^\\s*shell_command\\s*$",
+          policy: "deny",
+          reason: "O dom\xEDnio shell_command n\xE3o \xE9 permitido."
+        },
+        {
+          id: "ask_lock",
+          field: "domain",
+          pattern: "^\\s*lock\\s*$",
+          policy: "ask",
+          reason: "Comandos em fechaduras exigem confirma\xE7\xE3o do usu\xE1rio."
+        },
+        {
+          id: "ask_alarm_control_panel",
+          field: "domain",
+          pattern: "^\\s*alarm_control_panel\\s*$",
+          policy: "ask",
+          reason: "Comandos no alarme exigem confirma\xE7\xE3o do usu\xE1rio."
+        }
+      ]
     }
   },
   {
@@ -2923,7 +4449,8 @@ var tools = module.exports.tools = [
           description: "Filtrar por uma conex\xE3o espec\xEDfica do Home Assistant (opcional)"
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "query_device",
@@ -2937,7 +4464,8 @@ var tools = module.exports.tools = [
           description: "Nome do dispositivo"
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "open_device_control",
@@ -2951,7 +4479,8 @@ var tools = module.exports.tools = [
           description: 'Nome do dispositivo cujo controle deve ser exibido (ex: "televis\xE3o", "luz da sala", "ar condicionado")'
         }
       }
-    }
+    },
+    permission: "allow"
   },
   {
     name: "close_device_control",
@@ -2969,14 +4498,226 @@ var tools = module.exports.tools = [
           description: "Se true, fecha todos os controles abertos."
         }
       }
-    }
+    },
+    permission: "allow"
+  },
+  {
+    name: "connect_to_home_assistant",
+    description: "Comando interno da interface: conecta ao Home Assistant com URL, token e nome.",
+    parameters: {
+      type: "object",
+      required: ["url", "token"],
+      properties: {
+        url: { type: "string", description: "URL do servidor Home Assistant" },
+        token: { type: "string", description: "Token de acesso de longa dura\xE7\xE3o" },
+        name: { type: "string", description: "Nome de exibi\xE7\xE3o da conex\xE3o" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "get_devices",
+    description: "Comando interno da interface: lista os dispositivos dispon\xEDveis.",
+    parameters: {
+      type: "object",
+      properties: {
+        connectionId: { type: "string", description: "Filtrar por uma conex\xE3o espec\xEDfica" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "sync_devices",
+    description: "Comando interno da interface: sincroniza e retorna os dispositivos.",
+    parameters: {
+      type: "object",
+      properties: {
+        connectionId: { type: "string", description: "Filtrar por uma conex\xE3o espec\xEDfica" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "get_device_state",
+    description: "Comando interno da interface: consulta o estado de um dispositivo espec\xEDfico.",
+    parameters: {
+      type: "object",
+      required: ["deviceId"],
+      properties: {
+        deviceId: { type: "string", description: "ID do dispositivo" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "turn_on_device",
+    description: "Comando interno da interface: liga um dispositivo.",
+    parameters: {
+      type: "object",
+      required: ["deviceId"],
+      properties: {
+        deviceId: { type: "string", description: "ID do dispositivo" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" },
+        params: { type: "object", description: "Par\xE2metros extras (ex: brightness, color, color_temp)" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "turn_off_device",
+    description: "Comando interno da interface: desliga um dispositivo.",
+    parameters: {
+      type: "object",
+      required: ["deviceId"],
+      properties: {
+        deviceId: { type: "string", description: "ID do dispositivo" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" },
+        params: { type: "object", description: "Par\xE2metros extras do comando" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "toggle_device",
+    description: "Comando interno da interface: alterna o estado (liga/desliga) de um dispositivo.",
+    parameters: {
+      type: "object",
+      required: ["deviceId"],
+      properties: {
+        deviceId: { type: "string", description: "ID do dispositivo" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "set_climate",
+    description: "Comando interno da interface: ajusta temperatura e/ou modo de climatiza\xE7\xE3o.",
+    parameters: {
+      type: "object",
+      required: ["deviceId"],
+      properties: {
+        deviceId: { type: "string", description: "ID do dispositivo" },
+        temperature: { type: "number", description: "Temperatura desejada em Celsius" },
+        hvacMode: { type: "string", enum: ["cool", "heat", "fan_only", "auto", "off"], description: "Modo de opera\xE7\xE3o do clima" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "list_connections",
+    description: "Comando interno da interface: lista as conex\xF5es configuradas.",
+    parameters: {
+      type: "object",
+      properties: {}
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "get_status",
+    description: "Comando interno da interface: retorna o status da conex\xE3o e dos providers.",
+    parameters: {
+      type: "object",
+      properties: {}
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "get_last_connection",
+    description: "Comando interno da interface: retorna a \xFAltima conex\xE3o salva para o formul\xE1rio.",
+    parameters: {
+      type: "object",
+      properties: {}
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "disconnect_all",
+    description: "Comando interno da interface: desconecta todas as conex\xF5es e desativa a reconex\xE3o autom\xE1tica.",
+    parameters: {
+      type: "object",
+      properties: {}
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "remove_connection",
+    description: "Comando interno da interface: remove uma conex\xE3o salva.",
+    parameters: {
+      type: "object",
+      required: ["connectionId"],
+      properties: {
+        connectionId: { type: "string", description: "ID da conex\xE3o" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "call_service",
+    description: "Comando interno da interface: executa um servi\xE7o do Home Assistant.",
+    parameters: {
+      type: "object",
+      required: ["domain", "service"],
+      properties: {
+        domain: { type: "string", description: "Dom\xEDnio do servi\xE7o" },
+        service: { type: "string", description: "Nome do servi\xE7o" },
+        data: { type: "object", description: "Dados adicionais do servi\xE7o" },
+        providerType: { type: "string", description: "Tipo do provider (ex: homeassistant)" }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "get_actions",
+    description: "Comando interno da interface: retorna as a\xE7\xF5es de automa\xE7\xE3o salvas.",
+    parameters: {
+      type: "object",
+      properties: {}
+    },
+    permission: "allow",
+    uiOnly: true
+  },
+  {
+    name: "set_actions",
+    description: "Comando interno da interface: salva as a\xE7\xF5es de automa\xE7\xE3o configuradas.",
+    parameters: {
+      type: "object",
+      required: ["actions"],
+      properties: {
+        actions: {
+          type: "array",
+          description: "Lista de a\xE7\xF5es ({ id?, target, tool, args?, when? })",
+          items: { type: "object", description: "A\xE7\xE3o configurada" }
+        }
+      }
+    },
+    permission: "allow",
+    uiOnly: true
   }
 ];
-var hbInterval = setInterval(() => {
+var UI_ONLY_TOOL_NAMES = new Set(tools.filter((tool) => tool.uiOnly === true).map((tool) => tool.name));
+hbInterval = setInterval(() => {
   safeSend({ type: "heartbeat", timestamp: Date.now() });
 }, 3e4);
 if (typeof hbInterval.unref === "function") hbInterval.unref();
 process.on("message", async (msg) => {
+  if (!msg || typeof msg !== "object") return;
   if (msg.type === "storage-response") {
     routeStorageResponse(msg);
     return;
@@ -2985,7 +4726,16 @@ process.on("message", async (msg) => {
     try {
       const { requestId, payload } = msg;
       const { toolName, args = {}, momai: momai2 } = payload || {};
-      const result = await executeTool(toolName, args, momai2);
+      const callContext = payload && (payload.momai || payload.context || payload.payload?.context) || momai2;
+      const originMeta = {};
+      if (payload && typeof payload === "object") {
+        for (const key of ["origin", "source", "channel", "caller", "isUi", "isUI", "ui", "fromUi", "fromUI", "uiOrigin"]) {
+          if (payload[key] !== void 0) originMeta[key] = payload[key];
+        }
+      }
+      const hasOriginMeta = Object.keys(originMeta).length > 0;
+      const callArg = hasOriginMeta ? { toolName, args, momai: callContext, ...originMeta, payload } : toolName;
+      const result = hasOriginMeta ? await executeTool(callArg) : await executeTool(toolName, args, callContext);
       safeSend({ type: "response", requestId, result });
     } catch (err) {
       safeSend({
@@ -2995,11 +4745,11 @@ process.on("message", async (msg) => {
       });
     }
   } else if (msg.type === "shutdown") {
-    process.exit(0);
+    shutdownRuntime(0, new Error("shutdown"));
   }
 });
 process.on("disconnect", () => {
-  process.exit(0);
+  shutdownRuntime(0, new Error("disconnect"));
 });
 function normalizeString(str) {
   return String(str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -3114,18 +4864,223 @@ function ambiguousDeviceResult(query, candidates) {
     error: `Mais de um dispositivo corresponde a "${query}".`
   };
 }
+var LIGHT_BRIGHTNESS_MIN = 0;
+var LIGHT_BRIGHTNESS_MAX = 100;
+var LIGHT_COLOR_TEMP_MIN = 1e3;
+var LIGHT_COLOR_TEMP_MAX = 1e4;
+var CLIMATE_TEMP_MIN = 5;
+var CLIMATE_TEMP_MAX = 40;
+var HVAC_MODES = /* @__PURE__ */ new Set(["cool", "heat", "fan_only", "auto", "off"]);
+var MEDIA_ACTIONS = /* @__PURE__ */ new Set([
+  "play",
+  "pause",
+  "stop",
+  "next",
+  "previous",
+  "volume_up",
+  "volume_down",
+  "mute",
+  "unmute",
+  "source",
+  "volume"
+]);
+var TV_COMMAND_RE = /^[A-Za-z0-9À-ÿ _.+:()&,'-]{1,64}$/;
+var HA_PATH_RE = /^[a-z][a-z0-9_]{0,63}$/;
+var DENIED_HA_DOMAINS = /* @__PURE__ */ new Set(["shell_command", "python_script", "pyscript"]);
+function validateLightParams(args, requireAtLeastOne) {
+  const hasColor = args.color !== void 0 && args.color !== null && args.color !== "";
+  const hasBrightness = args.brightness !== void 0 && args.brightness !== null && args.brightness !== "";
+  const hasColorTemp = args.color_temp !== void 0 && args.color_temp !== null && args.color_temp !== "";
+  if (requireAtLeastOne && !hasColor && !hasBrightness && !hasColorTemp) {
+    return "Informe ao menos color, brightness ou color_temp.";
+  }
+  if (hasBrightness) {
+    if (typeof args.brightness !== "number" || !Number.isFinite(args.brightness) || args.brightness < LIGHT_BRIGHTNESS_MIN || args.brightness > LIGHT_BRIGHTNESS_MAX) {
+      return `brightness deve ser um n\xFAmero entre ${LIGHT_BRIGHTNESS_MIN} e ${LIGHT_BRIGHTNESS_MAX}.`;
+    }
+  }
+  if (hasColorTemp) {
+    if (typeof args.color_temp !== "number" || !Number.isFinite(args.color_temp) || args.color_temp < LIGHT_COLOR_TEMP_MIN || args.color_temp > LIGHT_COLOR_TEMP_MAX) {
+      return `color_temp deve ser um n\xFAmero entre ${LIGHT_COLOR_TEMP_MIN} e ${LIGHT_COLOR_TEMP_MAX} Kelvin.`;
+    }
+  }
+  if (hasColor) {
+    if (typeof args.color !== "string") return "color deve ser uma string.";
+    const color = args.color.trim();
+    if (!color || color.length > 64) return "color inv\xE1lida.";
+    const looksHex = /^#?[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(color);
+    const looksName = /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ -]*$/.test(color);
+    if (!looksHex && !looksName) return "color inv\xE1lida. Use um nome de cor ou HEX.";
+  }
+  return null;
+}
+function validateHvacMode(mode) {
+  if (mode === void 0 || mode === null || mode === "") return null;
+  if (typeof mode !== "string" || !HVAC_MODES.has(mode)) {
+    return `hvac_mode inv\xE1lido: ${String(mode)}. Use cool, heat, fan_only, auto ou off.`;
+  }
+  return null;
+}
+function validateClimateParams(args) {
+  const hasTemp = args.temperature !== void 0 && args.temperature !== null && args.temperature !== "";
+  const modeError = validateHvacMode(args.hvac_mode);
+  if (modeError) return modeError;
+  if (!hasTemp && !args.hvac_mode) return "Informe temperature ou hvac_mode.";
+  if (hasTemp) {
+    if (typeof args.temperature !== "number" || !Number.isFinite(args.temperature) || args.temperature < CLIMATE_TEMP_MIN || args.temperature > CLIMATE_TEMP_MAX) {
+      return `temperature deve ser um n\xFAmero entre ${CLIMATE_TEMP_MIN} e ${CLIMATE_TEMP_MAX} \xB0C.`;
+    }
+  }
+  return null;
+}
+function validateTvRemoteParams(args) {
+  const hasCommand = args.command !== void 0 && args.command !== null && args.command !== "";
+  const hasAction = args.action !== void 0 && args.action !== null && args.action !== "";
+  if (!hasCommand && !hasAction) return "Informe command ou action";
+  if (hasCommand) {
+    if (typeof args.command !== "string") return "command deve ser uma string.";
+    const command = args.command.trim();
+    if (!command || command.length > 64 || command.includes("..") || !TV_COMMAND_RE.test(command)) {
+      return "command inv\xE1lido. Use um bot\xE3o do controle remoto ou um nome de fonte simples.";
+    }
+  }
+  if (hasAction) {
+    if (typeof args.action !== "string" || !MEDIA_ACTIONS.has(args.action)) {
+      return `action inv\xE1lida: ${String(args.action)}.`;
+    }
+  }
+  const hasValue = args.value !== void 0 && args.value !== null && args.value !== "";
+  if (hasAction && (args.action === "volume" || args.action === "source") && !hasValue) {
+    return `Informe value para a a\xE7\xE3o ${args.action}.`;
+  }
+  if (hasValue) {
+    if (hasAction && args.action === "volume") {
+      const numeric = typeof args.value === "number" ? args.value : Number(String(args.value).trim());
+      if (!Number.isFinite(numeric) || numeric < 0 || numeric > 100) {
+        return "value para volume deve ser um n\xFAmero entre 0 e 100.";
+      }
+    } else if (hasAction && args.action === "source") {
+      if (typeof args.value !== "string" || args.value.trim().length === 0 || args.value.length > 128) {
+        return "value para source deve ser um nome de fonte n\xE3o vazio (at\xE9 128 caracteres).";
+      }
+    } else if (typeof args.value !== "string" && typeof args.value !== "number") {
+      return "value deve ser uma string ou n\xFAmero.";
+    } else if (String(args.value).length > 128) {
+      return "value muito longo.";
+    }
+  }
+  return null;
+}
+function validateHaServiceCall(domain, service, data) {
+  if (!domain || !service) return { ok: false, error: "Informe domain e service" };
+  if (typeof domain !== "string" || !HA_PATH_RE.test(domain)) {
+    return { ok: false, error: "Dom\xEDnio inv\xE1lido. Use apenas letras min\xFAsculas, n\xFAmeros e underscore." };
+  }
+  if (typeof service !== "string" || !HA_PATH_RE.test(service)) {
+    return { ok: false, error: "Servi\xE7o inv\xE1lido. Use apenas letras min\xFAsculas, n\xFAmeros e underscore." };
+  }
+  if (DENIED_HA_DOMAINS.has(domain)) {
+    return { ok: false, error: `Dom\xEDnio "${domain}" n\xE3o \xE9 permitido.` };
+  }
+  if (data !== void 0 && data !== null) {
+    if (!isPlainObject(data)) {
+      return { ok: false, error: "data deve ser um objeto JSON." };
+    }
+    try {
+      if (JSON.stringify(data).length > 65536) {
+        return { ok: false, error: "data excede o tamanho m\xE1ximo permitido." };
+      }
+    } catch {
+      return { ok: false, error: "data n\xE3o \xE9 serializ\xE1vel em JSON." };
+    }
+  }
+  return { ok: true, data: isPlainObject(data) ? data : {} };
+}
+var SENSITIVE_KEY_RE = /(token|password|passwd|secret|credential|code|pin|authorization|api[_-]?key)/i;
+function redactSensitive(value, depth = 0, seen = /* @__PURE__ */ new WeakSet()) {
+  if (value === null || value === void 0) return value;
+  if (typeof value !== "object") return value;
+  if (depth > 6) return "[truncated]";
+  if (seen.has(value)) return "[circular]";
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((entry) => redactSensitive(entry, depth + 1, seen));
+  }
+  const out = {};
+  let count = 0;
+  for (const key of Object.keys(value)) {
+    if (count >= 50) {
+      out["..."] = "[truncated]";
+      break;
+    }
+    count++;
+    if (SENSITIVE_KEY_RE.test(key)) out[key] = "[REDACTED]";
+    else out[key] = redactSensitive(value[key], depth + 1, seen);
+  }
+  return out;
+}
+function safeLogJson(value, maxLength = 2e3) {
+  let serialized;
+  try {
+    serialized = JSON.stringify(redactSensitive(value));
+  } catch {
+    serialized = String(value);
+  }
+  if (serialized === void 0) serialized = "undefined";
+  return serialized.length > maxLength ? serialized.slice(0, maxLength) + "\u2026" : serialized;
+}
+var NON_UI_ORIGINS = /* @__PURE__ */ new Set([
+  "model",
+  "llm",
+  "assistant",
+  "chat",
+  "automation",
+  "tool",
+  "tool_call",
+  "tool-call",
+  "non-ui",
+  "non_ui",
+  "system",
+  "agent"
+]);
+function isExplicitNonUiCall(meta, depth = 0, seen = /* @__PURE__ */ new WeakSet()) {
+  if (!meta || typeof meta !== "object" || depth > 3) return false;
+  if (seen.has(meta)) return false;
+  seen.add(meta);
+  for (const key of ["origin", "source", "channel", "caller", "callerType", "invokedBy", "via"]) {
+    if (typeof meta[key] === "string" && NON_UI_ORIGINS.has(meta[key].toLowerCase().trim())) return true;
+  }
+  for (const key of ["isUi", "isUI", "ui", "fromUi", "fromUI", "uiOrigin"]) {
+    if (meta[key] === false) return true;
+  }
+  if (meta.clientType === "model" || meta.clientType === "llm") return true;
+  for (const key of ["context", "momai", "payload"]) {
+    const nested = meta[key];
+    if (nested && typeof nested === "object" && nested !== meta && isExplicitNonUiCall(nested, depth + 1, seen)) return true;
+  }
+  return false;
+}
 async function executeTool(toolName, args, momai2) {
+  let callMeta = momai2 && typeof momai2 === "object" ? momai2 : null;
   if (typeof toolName === "object" && toolName !== null) {
     const opts = toolName;
     toolName = opts.toolName || opts.name || opts.tool;
     args = opts.args || opts.parameters || opts.payload?.args || {};
     momai2 = opts.momai || opts.context || opts.payload?.context || momai2;
+    callMeta = opts;
   }
   args = args || {};
-  const DIRECT_ACTION_TOOLS = /* @__PURE__ */ new Set(["turnOnDevice", "turnOffDevice", "toggleDevice", "callService", "call_ha_service"]);
+  if (typeof args !== "object" || Array.isArray(args)) {
+    return { ok: false, error: "Argumentos da ferramenta devem ser um objeto." };
+  }
+  if (UI_ONLY_TOOL_NAMES.has(toolName) && isExplicitNonUiCall(callMeta)) {
+    const errorMsg = `Ferramenta interna "${toolName}" s\xF3 pode ser chamada pela interface da extens\xE3o.`;
+    return { ok: false, error: errorMsg, instruction: errorMsg };
+  }
+  const DIRECT_ACTION_TOOLS = /* @__PURE__ */ new Set(["turn_on_device", "turn_off_device", "toggle_device", "call_service", "call_ha_service"]);
   const existingHaProvider = connector.devices?.providers?.get?.("homeassistant");
   const hasConfiguredProvider = Boolean(existingHaProvider && existingHaProvider.url && existingHaProvider.token);
-  const skipPreflight = toolName === "connectToHomeAssistant" || toolName === "get_actions" || toolName === "set_actions" || DIRECT_ACTION_TOOLS.has(toolName) && hasConfiguredProvider;
+  const skipPreflight = toolName === "connect_to_home_assistant" || toolName === "get_actions" || toolName === "set_actions" || DIRECT_ACTION_TOOLS.has(toolName) && hasConfiguredProvider;
   if (!skipPreflight) {
     await connector.ensureConnected(momai2).catch(() => {
     });
@@ -3144,6 +5099,8 @@ async function executeTool(toolName, args, momai2) {
       if (!["on", "off", "toggle"].includes(args.action)) {
         return { ok: false, error: `A\xE7\xE3o inv\xE1lida: ${args.action}. Use on, off ou toggle.` };
       }
+      const lightParamError = validateLightParams(args, false);
+      if (lightParamError) return { ok: false, error: lightParamError, instruction: lightParamError };
       const resolution = await resolveDevice(args.device_name, momai2);
       if (resolution.candidates.length > 0) return ambiguousDeviceResult(args.device_name, resolution.candidates);
       const device = resolution.device;
@@ -3174,9 +5131,8 @@ async function executeTool(toolName, args, momai2) {
     }
     case "set_light_color": {
       if (!args.device_name) return { ok: false, error: "Informe device_name", instruction: "Informe device_name" };
-      if (args.color == null && args.brightness == null && args.color_temp == null) {
-        return { ok: false, error: "Informe ao menos color, brightness ou color_temp.", instruction: "Informe ao menos color, brightness ou color_temp." };
-      }
+      const lightParamError = validateLightParams(args, true);
+      if (lightParamError) return { ok: false, error: lightParamError, instruction: lightParamError };
       const resolution = await resolveDevice(args.device_name, momai2);
       if (resolution.candidates.length > 0) return ambiguousDeviceResult(args.device_name, resolution.candidates);
       const device = resolution.device;
@@ -3197,6 +5153,8 @@ async function executeTool(toolName, args, momai2) {
     }
     case "control_tv_remote": {
       if (!args.device_name) return { ok: false, error: "Informe device_name", instruction: "Informe device_name" };
+      const tvParamError = validateTvRemoteParams(args);
+      if (tvParamError) return { ok: false, error: tvParamError, instruction: tvParamError };
       const resolution = await resolveDevice(args.device_name, momai2);
       if (resolution.candidates.length > 0) return ambiguousDeviceResult(args.device_name, resolution.candidates);
       const device = resolution.device;
@@ -3209,10 +5167,8 @@ async function executeTool(toolName, args, momai2) {
       let result;
       if (args.command) {
         result = await connector.sendRemoteCommand(device.id, args.command, { value: args.value }, provider);
-      } else if (args.action) {
-        result = await connector.controlMedia(device.id, args.action, args.value, provider);
       } else {
-        return { ok: false, error: "Informe command ou action", instruction: "Informe command ou action" };
+        result = await connector.controlMedia(device.id, args.action, args.value, provider);
       }
       if (result && result.success === false) return { ok: false, error: result.error || "Falha ao controlar a m\xEDdia", instruction: result.error || "Falha ao controlar a m\xEDdia" };
       const successMsg = `Comando enviado para a TV/Media "${device.name}" com sucesso.`;
@@ -3220,9 +5176,8 @@ async function executeTool(toolName, args, momai2) {
     }
     case "control_climate": {
       if (!args.device_name) return { ok: false, error: "Informe device_name", instruction: "Informe device_name" };
-      if ((args.temperature === void 0 || args.temperature === null || args.temperature === "") && !args.hvac_mode) {
-        return { ok: false, error: "Informe temperature ou hvac_mode.", instruction: "Informe temperature ou hvac_mode." };
-      }
+      const climateParamError = validateClimateParams(args);
+      if (climateParamError) return { ok: false, error: climateParamError, instruction: climateParamError };
       const resolution = await resolveDevice(args.device_name, momai2);
       if (resolution.candidates.length > 0) return ambiguousDeviceResult(args.device_name, resolution.candidates);
       const device = resolution.device;
@@ -3238,8 +5193,13 @@ async function executeTool(toolName, args, momai2) {
       return { ok: true, device: device.name, result, instruction: successMsg };
     }
     case "call_ha_service": {
-      if (!args.domain || !args.service) return { ok: false, error: "Informe domain e service", instruction: "Informe domain e service" };
-      const result = await connector.callService(args.domain, args.service, args.data || {});
+      const validated = validateHaServiceCall(args.domain, args.service, args.data);
+      if (!validated.ok) {
+        safeSend({ type: "log", message: `[call_ha_service] REJECTED domain=${String(args.domain)} service=${String(args.service)} data=${safeLogJson(args.data)} error=${validated.error}` });
+        return { ok: false, error: validated.error, instruction: validated.error };
+      }
+      safeSend({ type: "log", message: `[call_ha_service] domain=${args.domain} service=${args.service} data=${safeLogJson(validated.data)}` });
+      const result = await connector.callService(args.domain, args.service, validated.data);
       const successMsg = `Servi\xE7o ${args.domain}.${args.service} executado com sucesso.`;
       return { ok: true, result, instruction: successMsg };
     }
@@ -3376,6 +5336,10 @@ Responda apresentando essa lista ao usu\xE1rio de forma clara.`
     }
     case "set_actions": {
       const incoming = Array.isArray(args?.actions) ? args.actions : [];
+      if (incoming.length > MAX_ACTIONS) {
+        const errorMsg = `M\xE1ximo de ${MAX_ACTIONS} a\xE7\xF5es permitido.`;
+        return { ok: false, error: errorMsg, instruction: errorMsg };
+      }
       const valid = incoming.filter(isValidAction);
       await saveConfiguredActions(valid);
       return {
@@ -3384,72 +5348,81 @@ Responda apresentando essa lista ao usu\xE1rio de forma clara.`
         instruction: valid.length === 1 ? "1 a\xE7\xE3o salva." : `${valid.length} a\xE7\xF5es salvas.`
       };
     }
-    case "connectToHomeAssistant": {
+    case "connect_to_home_assistant": {
       const result = await connector.connectToHomeAssistant(args.url, args.token, args.name, momai2);
       await refreshDeviceCache();
       return { ok: true, ...result };
     }
-    case "getDevices": {
+    case "get_devices": {
       await connector.ensureConnected(momai2).catch(() => {
       });
       const devices = await connector.getDevices(args.connectionId);
       return { ok: true, devices };
     }
-    case "syncDevices": {
+    case "sync_devices": {
       await connector.ensureConnected(momai2).catch(() => {
       });
       const devices = typeof connector.syncDevices === "function" ? await connector.syncDevices(args.connectionId) : await connector.getDevices(args.connectionId);
       return { ok: true, devices };
     }
-    case "getDeviceState": {
+    case "get_device_state": {
       const device = await connector.getDeviceState(args.deviceId, args.providerType);
       return { ok: Boolean(device), device };
     }
-    case "turnOnDevice": {
-      const result = await connector.turnOnDevice(args.deviceId, args.providerType, args.params || {});
+    case "turn_on_device": {
+      const params = args.params === void 0 || args.params === null ? {} : args.params;
+      if (!isPlainObject(params)) return { ok: false, error: "params deve ser um objeto." };
+      const result = await connector.turnOnDevice(args.deviceId, args.providerType, params);
       return { ok: result?.success !== false, ...result };
     }
-    case "turnOffDevice": {
-      const result = await connector.turnOffDevice(args.deviceId, args.providerType, args.params || {});
+    case "turn_off_device": {
+      const params = args.params === void 0 || args.params === null ? {} : args.params;
+      if (!isPlainObject(params)) return { ok: false, error: "params deve ser um objeto." };
+      const result = await connector.turnOffDevice(args.deviceId, args.providerType, params);
       return { ok: result?.success !== false, ...result };
     }
-    case "toggleDevice": {
+    case "toggle_device": {
       const result = await connector.toggleDevice(args.deviceId, args.providerType);
       return { ok: result?.success !== false, ...result };
     }
-    case "setClimate": {
+    case "set_climate": {
       const result = await connector.setClimate(args.deviceId, args.temperature, args.hvacMode, args.providerType);
       return { ok: result?.success !== false, ...result };
     }
-    case "listConnections": {
+    case "list_connections": {
       const connections = await connector.listConnections();
       return { ok: true, connections };
     }
-    case "getStatus": {
+    case "get_status": {
       const status = await connector.getStatus(momai2);
       return { ok: true, ...status };
     }
-    case "getLastConnection": {
+    case "get_last_connection": {
       const result = await connector.getLastConnection(momai2);
       return { ok: true, ...result };
     }
-    case "disconnectAll": {
+    case "disconnect_all": {
       const result = await connector.disconnectAll(momai2);
       return { ok: true, ...result };
     }
-    case "removeConnection": {
+    case "remove_connection": {
       const result = await connector.removeConnection(args.connectionId, momai2);
       return { ok: true, ...result };
     }
-    case "callService": {
-      safeSend({ type: "log", message: `[callService] domain=${args.domain} service=${args.service} data=${JSON.stringify(args.data)} provider=${args.providerType || "homeassistant"}` });
+    case "call_service": {
+      const validated = validateHaServiceCall(args.domain, args.service, args.data);
+      if (!validated.ok) {
+        safeSend({ type: "log", message: `[call_service] REJECTED domain=${String(args.domain)} service=${String(args.service)} data=${safeLogJson(args.data)} provider=${args.providerType || "homeassistant"} error=${validated.error}` });
+        return { ok: false, error: validated.error };
+      }
+      safeSend({ type: "log", message: `[call_service] domain=${args.domain} service=${args.service} data=${safeLogJson(validated.data)} provider=${args.providerType || "homeassistant"}` });
       try {
-        const result = await connector.callService(args.domain, args.service, args.data, args.providerType || "homeassistant");
-        safeSend({ type: "log", message: `[callService] OK domain=${args.domain} service=${args.service} result=${JSON.stringify(result)}` });
+        const result = await connector.callService(args.domain, args.service, validated.data, args.providerType || "homeassistant");
+        safeSend({ type: "log", message: `[call_service] OK domain=${args.domain} service=${args.service} result=${safeLogJson(result)}` });
         return { ok: true, data: result };
       } catch (err) {
         const errMsg = err && err.message ? err.message : String(err);
-        safeSend({ type: "log", message: `[callService] ERROR domain=${args.domain} service=${args.service} error=${errMsg}` });
+        safeSend({ type: "log", message: `[call_service] ERROR domain=${args.domain} service=${args.service} error=${safeLogJson(errMsg)}` });
         return { ok: false, error: errMsg };
       }
     }
@@ -3459,3 +5432,21 @@ Responda apresentando essa lista ao usu\xE1rio de forma clara.`
 }
 module.exports.execute = executeTool;
 module.exports.executeTool = executeTool;
+module.exports._test = {
+  buildStateChangedKey,
+  recordLastState,
+  touchLastState,
+  lastStateMap,
+  pendingStateEvents,
+  clearPendingStateEvent,
+  validateHaServiceCall,
+  validateLightParams,
+  validateClimateParams,
+  validateTvRemoteParams,
+  redactSensitive,
+  safeLogJson,
+  isValidAction,
+  isExplicitNonUiCall,
+  UI_ONLY_TOOL_NAMES,
+  cleanupRuntimeResources
+};
