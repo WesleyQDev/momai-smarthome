@@ -5,6 +5,20 @@ const PROVIDER_REGISTRY = {
   homeassistant: HomeAssistantProvider
 };
 
+const SENSITIVE_KEY_RE = /(code|token|password|passwd|credential|secret)/i;
+
+function redactSensitive(value) {
+  if (Array.isArray(value)) return value.map(redactSensitive);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = SENSITIVE_KEY_RE.test(key) ? '[REDACTED]' : redactSensitive(val);
+    }
+    return out;
+  }
+  return value;
+}
+
 class DeviceManager extends EventEmitter {
   constructor() {
     super();
@@ -12,6 +26,15 @@ class DeviceManager extends EventEmitter {
     this._lastErrorLogged = new Map();
     this._lastConnectFail = new Map(); // tipo -> ts da última falha de conexão
     this._registerQueue = Promise.resolve();
+  }
+
+  _warnThrottled(key, message, detail, intervalMs = 60000) {
+    const now = Date.now();
+    const last = this._lastErrorLogged.get(key) || 0;
+    if (now - last < intervalMs) return;
+    this._lastErrorLogged.set(key, now);
+    if (detail !== undefined) console.warn(message, detail);
+    else console.warn(message);
   }
 
   async registerProvider(type, config = {}) {
@@ -68,7 +91,20 @@ class DeviceManager extends EventEmitter {
           return { success: false, error: err.message, code: err.code || 'ha_error' };
         }
       }
-      await existing.disconnect();
+      // Invariante de conexão única: nunca sobrescrever silenciosamente o
+      // provider existente com outra URL/token (isso desconectava o primeiro e
+      // podia deixar WebSocket/eventos órfãos). Excedentes são ignorados e
+      // logados com throttle; trocar de servidor exige desconectar antes.
+      const currentUrl = existing?.url ? String(existing.url).trim().replace(/\/+$/, '') : '';
+      this._warnThrottled(
+        `single_connection:${type}`,
+        `[DeviceManager] Já existe uma conexão ${type} ativa${currentUrl ? ` (${currentUrl})` : ''}; registro excedente ignorado. Desconecte a conexão atual antes de registrar outra.`
+      );
+      return {
+        success: false,
+        code: 'ha_single_connection',
+        error: 'Já existe uma conexão Home Assistant ativa. Desconecte-a antes de registrar outra conexão (conexão única).'
+      };
     }
 
     const provider = new ProviderClass(config);
@@ -91,11 +127,11 @@ class DeviceManager extends EventEmitter {
       // Guard de log: quando o Home Assistant está inacessível, o runtime tenta
       // reconectar a cada poucos segundos. Logar a cada tentativa inundava o
       // main.log do MomAI — só loga na primeira falha (ou a cada 60s).
-      const last = this._lastErrorLogged.get(type) || 0;
-      if (Date.now() - last > 60000) {
-        console.warn(`[DeviceManager] Connect offline/error for ${type}:`, err.message);
-        this._lastErrorLogged.set(type, Date.now());
-      }
+      this._warnThrottled(
+        `connect:${type}`,
+        `[DeviceManager] Connect offline/error for ${type}:`,
+        err.message
+      );
       result = { success: false, error: err.message, code: err.code || 'ha_error' };
     }
     return result;
@@ -104,8 +140,14 @@ class DeviceManager extends EventEmitter {
   async unregisterProvider(type) {
     const provider = this.providers.get(type);
     if (provider) {
-      await provider.disconnect();
-      this.providers.delete(type);
+      try {
+        await provider.disconnect();
+      } finally {
+        if (typeof provider.removeAllListeners === 'function') {
+          provider.removeAllListeners();
+        }
+        this.providers.delete(type);
+      }
     }
     return { success: true };
   }
@@ -123,7 +165,11 @@ class DeviceManager extends EventEmitter {
         const devices = await provider.listDevices();
         allDevices.push(...devices);
       } catch (err) {
-        console.warn(`[DeviceManager] Erro ao listar devices de ${provider.name}:`, err.message);
+        this._warnThrottled(
+          `list_devices:${provider.type || provider.name || 'provider'}`,
+          `[DeviceManager] Erro ao listar devices de ${provider.name}:`,
+          err.message
+        );
       }
     }
     return allDevices;
@@ -186,16 +232,40 @@ class DeviceManager extends EventEmitter {
     if (providerType) {
       const provider = this.providers.get(providerType);
       if (!provider) throw new Error(`Provider ${providerType} não encontrado`);
-      return provider.callService(domain, service, data);
+      if (typeof provider.callService !== 'function') {
+        throw new Error(`Provider ${providerType} não suporta chamadas de serviço`);
+      }
+      try {
+        return await provider.callService(domain, service, data);
+      } catch (err) {
+        this._warnThrottled(
+          `call_service:${providerType}`,
+          `[DeviceManager] Falha ao chamar ${domain}.${service}:`,
+          { data: redactSensitive(data), error: err?.message || String(err) }
+        );
+        throw err;
+      }
     }
 
+    let firstError = null;
     for (const provider of this.providers.values()) {
       if (typeof provider.callService === 'function') {
         try {
           return await provider.callService(domain, service, data);
-        } catch {}
+        } catch (err) {
+          // Não reexecuta em outro provider (evita duplicar atuação física);
+          // propaga o primeiro erro real.
+          firstError = err;
+          this._warnThrottled(
+            `call_service:${provider.type || provider.name || 'provider'}`,
+            `[DeviceManager] Falha ao chamar ${domain}.${service}:`,
+            { data: redactSensitive(data), error: err?.message || String(err) }
+          );
+          break;
+        }
       }
     }
+    if (firstError) throw firstError;
     throw new Error('Nenhum provider respondeu ao serviço');
   }
 
@@ -204,7 +274,12 @@ class DeviceManager extends EventEmitter {
     let anyConnected = false;
     let lastError = null;
     for (const [type, provider] of this.providers.entries()) {
-      statuses[type] = { connected: provider.connected, name: provider.name, error: provider.lastError || null };
+      statuses[type] = {
+        connected: provider.connected,
+        name: provider.name,
+        type: provider.type || type,
+        error: provider.lastError || null
+      };
       if (provider.connected) anyConnected = true;
       if (provider.lastError) lastError = provider.lastError;
     }
@@ -216,20 +291,49 @@ class DeviceManager extends EventEmitter {
   }
 
   async disconnectAll() {
-    for (const [type, provider] of this.providers.entries()) {
-      await provider.disconnect();
+    for (const [type, provider] of Array.from(this.providers.entries())) {
+      try {
+        await provider.disconnect();
+      } catch (err) {
+        this._warnThrottled(
+          `disconnect:${type}`,
+          `[DeviceManager] Erro ao desconectar ${type}:`,
+          err?.message || String(err)
+        );
+      } finally {
+        if (typeof provider.removeAllListeners === 'function') {
+          provider.removeAllListeners();
+        }
+      }
     }
     this.providers.clear();
   }
 
   _resolveProvider(deviceId, providerType) {
-    if (providerType) return this.providers.get(providerType);
-
-    for (const provider of this.providers.values()) {
-      if (provider.cachedDevices?.has(deviceId)) return provider;
+    if (providerType) {
+      const provider = this.providers.get(providerType);
+      if (!provider) return null;
+      // Fail-closed: quando o provider expõe cache de propriedade, o device
+      // precisa pertencer a ele; nunca cai em outro provider silenciosamente.
+      if (provider.cachedDevices instanceof Map && !provider.cachedDevices.has(deviceId)) {
+        return null;
+      }
+      return provider;
     }
 
-    return this.providers.values().next().value || null;
+    const providers = Array.from(this.providers.values());
+    const owners = providers.filter(
+      (provider) => provider.cachedDevices instanceof Map && provider.cachedDevices.has(deviceId)
+    );
+    if (owners.length === 1) return owners[0];
+    if (owners.length > 1) return null;
+    if (providers.length === 1) {
+      const only = providers[0];
+      // Providers legados/mocks sem mapa de propriedade continuam aceitos
+      // quando são o único provider; com mapa presente, ausência = não pertence.
+      if (!(only.cachedDevices instanceof Map)) return only;
+    }
+    return null;
   }
 }
 
