@@ -1,6 +1,6 @@
 {
   "name": "momai-smarthome",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "MomAI Smart Home - Extensão de automação residencial com suporte a Home Assistant e provedores plugáveis",
   "main": "dist/runtime.js",
   "scripts": {
