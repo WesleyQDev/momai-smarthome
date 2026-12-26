@@ -516,6 +516,20 @@ const tools = module.exports.tools = [
           reason: 'O domínio shell_command não é permitido.'
         },
         {
+          id: 'deny_python_script',
+          field: 'domain',
+          pattern: '^\\s*python_script\\s*$',
+          policy: 'deny',
+          reason: 'O domínio python_script não é permitido.'
+        },
+        {
+          id: 'deny_pyscript',
+          field: 'domain',
+          pattern: '^\\s*pyscript\\s*$',
+          policy: 'deny',
+          reason: 'O domínio pyscript não é permitido.'
+        },
+        {
           id: 'ask_lock',
           field: 'domain',
           pattern: '^\\s*lock\\s*$',

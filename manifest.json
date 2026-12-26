@@ -1,7 +1,7 @@
 {
   "id": "momai-smarthome",
   "name": "MomAI Smart Home",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "category": "utility",
   "tags": [
     "smart home",
@@ -494,6 +494,20 @@
             "pattern": "^\\s*shell_command\\s*$",
             "policy": "deny",
             "reason": "O domínio shell_command não é permitido."
+          },
+          {
+            "id": "deny_python_script",
+            "field": "domain",
+            "pattern": "^\\s*python_script\\s*$",
+            "policy": "deny",
+            "reason": "O domínio python_script não é permitido."
+          },
+          {
+            "id": "deny_pyscript",
+            "field": "domain",
+            "pattern": "^\\s*pyscript\\s*$",
+            "policy": "deny",
+            "reason": "O domínio pyscript não é permitido."
           },
           {
             "id": "ask_lock",
