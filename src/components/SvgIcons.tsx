@@ -441,11 +441,11 @@ export const SvgYoutube: React.FC<{ style?: React.CSSProperties }> = ({ style })
 )
 
 export const SvgColorWheel: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <div style={{ width: size, height: size, borderRadius: '50%', background: 'conic-gradient(red, yellow, lime, cyan, blue, magenta, red)', border: '2px solid rgba(255,255,255,0.8)', boxSizing: 'border-box' }} />
+  <div style={{ width: size, height: size, borderRadius: '50%', background: 'conic-gradient(red, yellow, lime, cyan, blue, magenta, red)', boxSizing: 'border-box' }} />
 )
 
 export const SvgTemp: React.FC<{ size?: number }> = ({ size = 22 }) => (
-  <div style={{ width: size, height: size, borderRadius: '50%', background: 'linear-gradient(135deg, #ff9e3b, #60a5fa)', border: '2px solid rgba(255,255,255,0.8)', boxSizing: 'border-box' }} />
+  <div style={{ width: size, height: size, borderRadius: '50%', background: 'linear-gradient(135deg, #ff9e3b, #60a5fa)', boxSizing: 'border-box' }} />
 )
 
 export function getDomainSvgIcon(domain: string, size = 20, color = 'currentColor'): React.ReactElement {

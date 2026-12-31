@@ -11,7 +11,6 @@ import { extFetch } from './shared/hostApi'
 import {
   CONTROLLABLE_DOMAINS,
   DOMAIN_KEYS,
-  getOverlaySizeForDomain,
   type Device
 } from './shared/device'
 import {
@@ -156,36 +155,13 @@ function formatEntityValue(value?: string | number | null, unit?: string, device
   return { primary: str }
 }
 
-// Abre o MESMO overlay flutuante usado quando o controle é solicitado no chat
-// (tool `open_device_control`). O payload replica exatamente o que o runtime.ts
-// envia via `open_overlay`, para o host criar a janela overlay e renderizar o
-// panel `momaismarthome-panel` com `isOverlay={true}`.
-function openDeviceOverlay(device: Device, allDevices: Device[]) {
-  const overlayPayload = {
-    skillId: EXT_ID,
-    panel: 'dist/panel.js',
-    panelType: 'momaismarthome-panel',
-    strategy: 'replace',
-    overlayId: device.id,
-    overlaySize: getOverlaySizeForDomain(device.domain),
-    structuredResponse: {
-      type: 'momaismarthome-panel',
-      data: {
-        device,
-        allDevices
-      }
-    }
-  }
-
-  const openOverlay = (window as any)?.momaiAPI?.openOverlay || (window as any)?.api?.openOverlay
-  if (typeof openOverlay === 'function') {
-    try {
-      openOverlay(overlayPayload)
-      return true
-    } catch (err) {
-      console.warn('[SmartHome] overlay_open_failed', err)
-    }
-  }
+function isRoutineOrConfigDevice(device: Device): boolean {
+  if (device.domain === 'automation' || device.domain === 'scene') return true
+  const category = typeof device.attributes?.entityCategory === 'string'
+    ? device.attributes.entityCategory.toLowerCase()
+    : ''
+  if (category === 'config' || category === 'diagnostic') return true
+  if (device.attributes?.hiddenBy) return true
   return false
 }
 
@@ -290,17 +266,17 @@ function LiveClockWidget({ activeDevicesCount, totalDevicesCount }: { activeDevi
       <div className="sh-widget-head">
         <div className="sh-widget-title">
           <span className="sh-widget-icon sh-widget-icon--clock">
-            <SvgClock size={18} />
+            <SvgClock size={16} />
           </span>
           <div className="sh-widget-heading">
             <h3>{t('clock.title')}</h3>
-            <p>{dateStr}</p>
           </div>
         </div>
       </div>
 
       <div className="sh-clock-main">
         <div className="sh-clock-time">{timeStr || '--:--'}</div>
+        <p className="sh-clock-date">{dateStr}</p>
       </div>
 
       <div className={`sh-clock-foot ${activeDevicesCount > 0 ? 'is-on' : ''}`}>
@@ -311,23 +287,37 @@ function LiveClockWidget({ activeDevicesCount, totalDevicesCount }: { activeDevi
   )
 }
 
-const SUN_ARC = { cx: 100, cy: 54, rx: 88, ry: 42, startX: 12, endX: 188 }
+const SUN_ARC = { cx: 120, cy: 68, rx: 106, ry: 54, startX: 14, endX: 226 }
 
 function getSunProgress(device: Device, isAboveHorizon: boolean): number {
-  const azimuth = device.state.azimuth
-  if (typeof azimuth === 'number' && Number.isFinite(azimuth)) {
-    // Home Assistant azimuth: 90° = east (sunrise) and 270° = west (sunset).
-    return Math.min(1, Math.max(0, (azimuth - 90) / 180))
-  }
-
   const rising = device.attributes.next_rising ? new Date(device.attributes.next_rising) : null
   const setting = device.attributes.next_setting ? new Date(device.attributes.next_setting) : null
-  if (isAboveHorizon && rising && setting) {
-    const todayRising = rising.getTime() - 24 * 60 * 60 * 1000
-    const span = setting.getTime() - todayRising
-    if (span > 0) {
-      return Math.min(1, Math.max(0, (Date.now() - todayRising) / span))
+
+  if (isAboveHorizon && rising && setting && !Number.isNaN(rising.getTime()) && !Number.isNaN(setting.getTime())) {
+    const now = Date.now()
+    const DAY_MS = 24 * 60 * 60 * 1000
+    // In Home Assistant, while the sun is above the horizon, `next_setting` is
+    // today's sunset and `next_rising` is tomorrow's sunrise (so shift back 24h).
+    let todayRising = rising.getTime()
+    if (todayRising > setting.getTime()) {
+      todayRising -= DAY_MS
     }
+    const span = setting.getTime() - todayRising
+    if (span > 0 && now >= todayRising - DAY_MS * 0.1 && now <= setting.getTime() + DAY_MS * 0.1) {
+      return Math.min(1, Math.max(0, (now - todayRising) / span))
+    }
+  }
+
+  const azimuth = device.state.azimuth
+  if (typeof azimuth === 'number' && Number.isFinite(azimuth)) {
+    const norm = ((azimuth % 360) + 360) % 360
+    if (norm >= 90 && norm <= 270) {
+      // Northern hemisphere daytime path: east (90) -> south (180) -> west (270).
+      return Math.min(1, Math.max(0, (norm - 90) / 180))
+    }
+    // Southern hemisphere daytime path: east (90) -> north (0/360) -> west (270).
+    const shifted = norm < 90 ? 90 - norm : 90 + (360 - norm)
+    return Math.min(1, Math.max(0, shifted / 180))
   }
 
   return 0.5
@@ -361,13 +351,16 @@ function SunWidget({ device }: { device: Device }) {
   const nextRising = formatTime(device.attributes.next_rising)
   const nextSetting = formatTime(device.attributes.next_setting)
   const arcPath = `M ${SUN_ARC.startX} ${SUN_ARC.cy} A ${SUN_ARC.rx} ${SUN_ARC.ry} 0 0 1 ${SUN_ARC.endX} ${SUN_ARC.cy}`
+  const elapsedAreaPath = isAbove
+    ? `M ${SUN_ARC.startX} ${SUN_ARC.cy} A ${SUN_ARC.rx} ${SUN_ARC.ry} 0 0 1 ${sunPoint.x.toFixed(1)} ${sunPoint.y.toFixed(1)} L ${sunPoint.x.toFixed(1)} ${SUN_ARC.cy} Z`
+    : ''
 
   return (
     <div className="sh-sun-widget sh-metric-card">
       <div className="sh-widget-head">
         <div className="sh-widget-title">
           <span className="sh-widget-icon sh-widget-icon--sun">
-            {isAbove ? <SvgSun size={18} /> : <SvgMoon size={18} />}
+            {isAbove ? <SvgSun size={16} /> : <SvgMoon size={16} />}
           </span>
           <div className="sh-widget-heading">
             <h3>{t('domains.sun')}</h3>
@@ -380,16 +373,31 @@ function SunWidget({ device }: { device: Device }) {
       <div className="sh-sun-body">
         <svg
           className="sh-sun-arc-svg"
-          viewBox="0 0 200 70"
+          viewBox="0 0 240 82"
           role="img"
           aria-label={`${t('domains.sun')}: ${isAbove ? t('sun.above') : t('sun.below')}`}
         >
           <defs>
             <linearGradient id="sh-sun-progress-gradient" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="var(--sh-widget-sun)" />
-              <stop offset="100%" stopColor="var(--sh-widget-sunset)" />
+              <stop offset="0%" stopColor="rgb(var(--warning, 251 191 36) / 0.55)" />
+              <stop offset="100%" stopColor="rgb(var(--warning, 251 191 36))" />
             </linearGradient>
+            <linearGradient id="sh-sun-area-gradient" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgb(var(--warning, 251 191 36) / 0.8)" />
+              <stop offset="100%" stopColor="rgb(var(--warning, 251 191 36) / 0)" />
+            </linearGradient>
+            <mask id="sh-moon-cut-mask">
+              <rect x="0" y="0" width="240" height="82" fill="white" />
+              <circle cx="123.5" cy="70.5" r="5.5" fill="black" />
+            </mask>
           </defs>
+          {isAbove && (
+            <path
+              className="sh-sun-area"
+              d={elapsedAreaPath}
+              fill="url(#sh-sun-area-gradient)"
+            />
+          )}
           <path className="sh-sun-track" d={arcPath} />
           {isAbove && (
             <path
@@ -410,14 +418,18 @@ function SunWidget({ device }: { device: Device }) {
           />
           {isAbove ? (
             <>
-              <circle className="sh-sun-halo" cx={sunPoint.x} cy={sunPoint.y} r="11" />
-              <circle className="sh-sun-dot" cx={sunPoint.x} cy={sunPoint.y} r="5.5" />
+              <circle className="sh-sun-halo-outer" cx={sunPoint.x} cy={sunPoint.y} r="15" />
+              <circle className="sh-sun-halo" cx={sunPoint.x} cy={sunPoint.y} r="9.5" />
+              <circle className="sh-sun-dot" cx={sunPoint.x} cy={sunPoint.y} r="5" />
             </>
           ) : (
-            <g className="sh-sun-moon">
-              <circle cx="100" cy="63" r="5.5" />
-              <circle className="sh-sun-moon-cut" cx="102.8" cy="61" r="5.5" />
-            </g>
+            <circle
+              className="sh-sun-moon"
+              cx="120"
+              cy="73"
+              r="5.5"
+              mask="url(#sh-moon-cut-mask)"
+            />
           )}
         </svg>
       </div>
@@ -432,7 +444,7 @@ function SunWidget({ device }: { device: Device }) {
         </div>
         <div className="sh-sun-time">
           <span className="sh-sun-time-label">
-            <span className="sh-sun-time-icon sh-sun-time-icon--set"><SvgSunset size={12} /></span>
+            <span className="sh-sun-time-icon"><SvgSunset size={12} /></span>
             {t('sun.set')}
           </span>
           <span className="sh-sun-time-val">{nextSetting}</span>
@@ -459,27 +471,24 @@ function WeatherWidget({ device }: { device: Device }) {
   const details = [
     {
       key: 'humidity',
-      icon: <SvgDrop size={13} />,
+      icon: <SvgDrop size={11} />,
       label: t('weather.humidity'),
-      value: device.state.humidity != null ? `${device.state.humidity}%` : '—'
+      value: device.state.humidity != null ? `${device.state.humidity}` : '—',
+      unit: device.state.humidity != null ? '%' : ''
     },
     {
       key: 'pressure',
-      icon: <SvgGauge size={13} />,
+      icon: <SvgGauge size={11} />,
       label: t('weather.pressure'),
-      value:
-        device.state.pressure != null
-          ? `${device.state.pressure} ${device.state.pressureUnit || 'hPa'}`
-          : '—'
+      value: device.state.pressure != null ? `${device.state.pressure}` : '—',
+      unit: device.state.pressure != null ? ` ${device.state.pressureUnit || 'hPa'}` : ''
     },
     {
       key: 'wind',
-      icon: <SvgWind size={13} />,
+      icon: <SvgWind size={11} />,
       label: t('weather.wind'),
-      value:
-        device.state.windSpeed != null
-          ? `${device.state.windSpeed} ${device.state.windSpeedUnit || 'km/h'}`
-          : '—'
+      value: device.state.windSpeed != null ? `${device.state.windSpeed}` : '—',
+      unit: device.state.windSpeed != null ? ` ${device.state.windSpeedUnit || 'km/h'}` : ''
     }
   ]
 
@@ -488,13 +497,11 @@ function WeatherWidget({ device }: { device: Device }) {
       <div className="sh-widget-head">
         <div className="sh-widget-title">
           <span className="sh-widget-icon sh-widget-icon--weather">
-            {getWeatherSvgIcon(state, 20)}
+            {getWeatherSvgIcon(state, 18)}
           </span>
           <div className="sh-widget-heading">
-            <h3 className="sh-weather-name" title={device.name}>
-              {device.name}
-            </h3>
-            <p className="sh-weather-state">{stateLabel}</p>
+            <h3 title={device.name}>{device.name}</h3>
+            <p>{stateLabel}</p>
           </div>
         </div>
       </div>
@@ -509,9 +516,14 @@ function WeatherWidget({ device }: { device: Device }) {
       <div className="sh-weather-details">
         {details.map((detail) => (
           <div className="sh-weather-detail" key={detail.key}>
-            <span className="sh-weather-detail-icon">{detail.icon}</span>
-            <strong>{detail.value}</strong>
-            <span className="sh-weather-detail-label">{detail.label}</span>
+            <strong>
+              {detail.value}
+              {detail.unit && <span className="sh-weather-detail-unit">{detail.unit}</span>}
+            </strong>
+            <span className="sh-weather-detail-label">
+              <span className="sh-weather-detail-icon">{detail.icon}</span>
+              <span>{detail.label}</span>
+            </span>
           </div>
         ))}
       </div>
@@ -523,6 +535,7 @@ const CACHE_DEVICES_KEY = 'momaismarthome:devices'
 const CACHE_CONNS_KEY = 'momaismarthome:connections'
 const CACHE_CONNECTED_KEY = 'momaismarthome:is_connected'
 const CACHE_HAS_SAVED_KEY = 'momaismarthome:has_saved_conn'
+const HIDDEN_DEVICES_KEY = 'momaismarthome:hidden_devices'
 
 export function SmartHomePageInner(props?: { isActive?: boolean } & Record<string, unknown>) {
   const isPageActive = useExtensionVisibility(props?.isActive, 'momai-smarthome')
@@ -566,8 +579,36 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
     }
   })
 
-  // Single filter state: 'controllable' | 'sensors' | room name
+  // Single filter state: 'controllable' | 'sensors' | 'hidden' | room name
   const [activeFilter, setActiveFilter] = useState<string>('controllable')
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => {
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(HIDDEN_DEVICES_KEY) : null
+      const parsed = saved ? JSON.parse(saved) : []
+      return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [])
+    } catch {
+      return new Set()
+    }
+  })
+
+  const toggleHiddenDevice = (deviceId: string) => {
+    setHiddenIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(deviceId)) next.delete(deviceId)
+      else next.add(deviceId)
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(HIDDEN_DEVICES_KEY, JSON.stringify([...next]))
+        }
+      } catch (err) {
+        console.warn('[SmartHome] persist_hidden_devices_failed', err)
+      }
+      if (activeFilter === 'hidden' && next.size === 0) {
+        setActiveFilter('controllable')
+      }
+      return next
+    })
+  }
 
   const [showConnectModal, setShowConnectModal] = useState(false)
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
@@ -632,6 +673,10 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
       statusSeqRef.current += 1
       devicesRequestSeqRef.current += 1
       resyncSeqRef.current += 1
+      for (const timer of brightnessCommitTimerRef.current.values()) {
+        clearTimeout(timer)
+      }
+      brightnessCommitTimerRef.current.clear()
     }
   }, [])
 
@@ -1210,29 +1255,86 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
 
   const openDeviceCardControl = (device: Device) => {
     if (!isConnected) return
-    // Abre o mesmo overlay flutuante do chat (open_device_control).
-    // Só cai no modal da página se a API de overlay não existir.
-    const opened = openDeviceOverlay(device, devicesRef.current)
-    if (!opened) {
-      setSelectedDevice(device)
+    // Open the in-page control modal instantaneously (0ms) instead of spawning
+    // a cold OS overlay window that reloads the bundle and flashes loading UI.
+    // Chat/voice `open_device_control` continues to use the floating OS overlay.
+    setSelectedDevice(device)
+  }
+
+  const brightnessDraggingRef = useRef<string | null>(null)
+  const brightnessCommitTimerRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+
+  const updateLocalBrightness = (deviceId: string, brightness: number) => {
+    recentInteractionsRef.current.set(deviceId, { intendedOn: brightness > 0, until: Date.now() + 5000 })
+    setDevices((prev) =>
+      prev.map((d) => (d.id === deviceId ? { ...d, state: { ...d.state, on: brightness > 0, brightness } } : d))
+    )
+    setSelectedDevice((prev) =>
+      prev && prev.id === deviceId ? { ...prev, state: { ...prev.state, on: brightness > 0, brightness } } : prev
+    )
+  }
+
+  const scheduleBrightnessCommit = (device: Device, brightness: number, immediate = false) => {
+    if (!isConnected) return
+    const clamped = Math.max(1, Math.min(100, Math.round(brightness)))
+    const prevTimer = brightnessCommitTimerRef.current.get(device.id)
+    if (prevTimer) {
+      clearTimeout(prevTimer)
+      brightnessCommitTimerRef.current.delete(device.id)
     }
+    updateLocalBrightness(device.id, clamped)
+    if (immediate) {
+      void setBrightness(device, clamped)
+      return
+    }
+    const timer = setTimeout(() => {
+      brightnessCommitTimerRef.current.delete(device.id)
+      void setBrightness(device, clamped)
+    }, 140)
+    brightnessCommitTimerRef.current.set(device.id, timer)
+  }
+
+  const brightnessFromPointer = (e: React.PointerEvent<HTMLDivElement>): number => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (!rect.width) return 100
+    const pct = ((e.clientX - rect.left) / rect.width) * 100
+    return Math.max(1, Math.min(100, Math.round(pct)))
   }
 
   const rooms = [...new Set(devices.map((d) => d.room).filter(Boolean))]
+  const isHiddenFromHome = (d: Device) => isRoutineOrConfigDevice(d) || hiddenIds.has(d.id)
 
   const filteredDevices = devices.filter((d) => {
-    if (activeFilter === 'controllable') return CONTROLLABLE_DOMAINS.includes(d.domain)
-    if (activeFilter === 'sensors') return !CONTROLLABLE_DOMAINS.includes(d.domain)
-    if (rooms.includes(activeFilter)) return d.room === activeFilter
+    if (activeFilter === 'hidden') return hiddenIds.has(d.id)
+    if (activeFilter === 'controllable') {
+      return CONTROLLABLE_DOMAINS.includes(d.domain) && !isHiddenFromHome(d)
+    }
+    if (activeFilter === 'sensors') return !CONTROLLABLE_DOMAINS.includes(d.domain) && !hiddenIds.has(d.id)
+    if (rooms.includes(activeFilter)) {
+      return d.room === activeFilter && !isHiddenFromHome(d)
+    }
     return d.domain === activeFilter
   })
 
+  const COMPACT_TOGGLE_DOMAINS = new Set(['switch', 'alarm_control_panel'])
+  const displayDevices = filteredDevices.filter((d) => d.domain !== 'sun' && d.domain !== 'weather')
+  const primaryDevices = displayDevices.filter(
+    (d) => CONTROLLABLE_DOMAINS.includes(d.domain) && !COMPACT_TOGGLE_DOMAINS.has(d.domain)
+  )
+  const compactDevices = displayDevices.filter((d) => COMPACT_TOGGLE_DOMAINS.has(d.domain))
+  const sensorDevices = displayDevices.filter((d) => !CONTROLLABLE_DOMAINS.includes(d.domain))
+
   const sunDevice = devices.find((d) => d.domain === 'sun')
   const weatherDevice = devices.find((d) => d.domain === 'weather')
-  const activeDevicesTotal = devices.filter((d) => CONTROLLABLE_DOMAINS.includes(d.domain) && d.state.on).length
+  const activeDevicesTotal = devices.filter(
+    (d) => CONTROLLABLE_DOMAINS.includes(d.domain) && !isHiddenFromHome(d) && d.state.on
+  ).length
 
-  const controllableCount = devices.filter((d) => CONTROLLABLE_DOMAINS.includes(d.domain)).length
-  const sensorsCount = devices.filter((d) => !CONTROLLABLE_DOMAINS.includes(d.domain)).length
+  const controllableCount = devices.filter(
+    (d) => CONTROLLABLE_DOMAINS.includes(d.domain) && !isHiddenFromHome(d)
+  ).length
+  const sensorsCount = devices.filter((d) => !CONTROLLABLE_DOMAINS.includes(d.domain) && !hiddenIds.has(d.id)).length
+  const hiddenCount = devices.filter((d) => hiddenIds.has(d.id)).length
   const showStale = isConnected && (sseStatus === 'reconnecting' || sseStatus === 'connecting')
 
   const closeConnectModal = () => {
@@ -1363,129 +1465,132 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
           </div>
         </div>
       ) : (
-        <>
-          {/* Header: Home Assistant Status & Actions */}
-          <div className="sh-header">
+        <div className="sh-shell">
+          {/* Calm Borderless Header */}
+          <header className="sh-header">
             <div className="sh-header-left">
-              <div className="sh-logo-icon" style={{ overflow: 'hidden', padding: 5 }}>
-                <img
-                  src={iconPng}
-                  alt="MomAI Smart Home"
-                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                />
+              <div className="sh-logo-icon">
+                <img src={iconPng} alt="MomAI Smart Home" className="sh-logo-img" />
               </div>
-              <div>
+              <div className="sh-title-group">
                 <h1 className="sh-title">MomAI Smart Home</h1>
+                <div className="sh-header-meta">
+                  <span
+                    className={`sh-badge ${!isConnected ? 'sh-badge-offline' : showStale ? 'sh-badge-stale' : ''}`}
+                    title={!isConnected && connectError ? connectError : undefined}
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span className="sh-dot" />
+                    <span>{!isConnected ? t('status.reconnecting') : showStale ? t('status.stale') : t('status.connected')}</span>
+                  </span>
+                </div>
               </div>
             </div>
 
             <div className="sh-actions">
               <button
-                className="sh-btn"
+                type="button"
+                className="sh-btn sh-btn-subtle"
                 onClick={handleResync}
                 disabled={isSyncing}
                 title={t('connect.resync')}
               >
-                <SvgRefresh size={15} />
+                <SvgRefresh size={14} className={isSyncing ? 'sh-spin' : ''} />
                 <span>{isSyncing ? t('connect.syncing') : t('connect.resync')}</span>
               </button>
 
-              <div
-                className={`sh-badge ${!isConnected ? 'sh-badge-offline' : showStale ? 'sh-badge-stale' : ''}`}
-                title={!isConnected && connectError ? connectError : undefined}
-                role="status"
-                aria-live="polite"
-              >
-                <span className="sh-dot" />
-                <span>{!isConnected ? t('status.reconnecting') : showStale ? t('status.stale') : t('status.connected')}</span>
-              </div>
-
               <button type="button" className="sh-btn sh-btn-danger" onClick={handleDisconnectAll}>
-                <SvgLogout size={15} />
-                {t('connect.disconnect')}
+                <SvgLogout size={14} />
+                <span>{t('connect.disconnect')}</span>
               </button>
             </div>
-          </div>
+          </header>
 
           <div
             ref={contentRef}
             className={`sh-content-inner${!isConnected ? ' is-offline' : ''}${showStale ? ' is-stale' : ''}`}
             aria-busy={!isConnected || showStale || undefined}
           >
-              {loading && devices.length === 0 ? (
-                <div className="sh-auth"><p className="sh-auth-loading-text">{t('auth.loading')}</p></div>
-              ) : (
-                <>
-              {/* Filter Bar right at top */}
-              {devices.length > 0 && (
-                <div className="sh-chips">
-                  <button
-                    className={`sh-chip ${activeFilter === 'controllable' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('controllable')}
-                  >
-                    <SvgZap size={15} />
-                    <span>{t('device.controlable')}</span>
-                    <span style={{ opacity: 0.7 }}>({controllableCount})</span>
-                  </button>
+            {loading && devices.length === 0 ? (
+              <div className="sh-auth"><p className="sh-auth-loading-text">{t('auth.loading')}</p></div>
+            ) : (
+              <>
+                {/* Borderless Navigation Tabs */}
+                {devices.length > 0 && (
+                  <nav className="sh-tabs-bar" aria-label={t('filter.allDevices')}>
+                    <div className="sh-tabs-group">
+                      <button
+                        type="button"
+                        className={`sh-tab ${activeFilter === 'controllable' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('controllable')}
+                      >
+                        <SvgZap size={14} />
+                        <span>{t('device.controlable')}</span>
+                        <span className="sh-tab-count">{controllableCount}</span>
+                      </button>
 
-                  <button
-                    className={`sh-chip ${activeFilter === 'sensors' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('sensors')}
-                  >
-                    <SvgSensor size={15} />
-                    <span>{t('device.sensors')}</span>
-                    <span style={{ opacity: 0.7 }}>({sensorsCount})</span>
-                  </button>
+                      <button
+                        type="button"
+                        className={`sh-tab ${activeFilter === 'sensors' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('sensors')}
+                      >
+                        <SvgSensor size={14} />
+                        <span>{t('device.sensors')}</span>
+                        <span className="sh-tab-count">{sensorsCount}</span>
+                      </button>
+                    </div>
 
-                  {rooms.map((room) => (
-                    <button
-                      key={room}
-                      className={`sh-chip ${activeFilter === room ? 'active' : ''}`}
-                      onClick={() => setActiveFilter(room)}
-                    >
-                      <SvgHome size={13} />
-                      <span>{room}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
+                    {rooms.length > 0 && (
+                      <div className="sh-tabs-group">
+                        {rooms.map((room) => (
+                          <button
+                            type="button"
+                            key={room}
+                            className={`sh-tab ${activeFilter === room ? 'active' : ''}`}
+                            onClick={() => setActiveFilter(room)}
+                          >
+                            <span>{room}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
-              {/* MAIN DEVICES GRID AT THE TOP FOR FAST ACCESS */}
-              {filteredDevices.length === 0 ? (
-                <div className="sh-empty">
-                  <div className="sh-empty-icon">
-                    <SvgHome size={28} />
+                    {hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        className={`sh-tab sh-tab--ghost ${activeFilter === 'hidden' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter(activeFilter === 'hidden' ? 'controllable' : 'hidden')}
+                      >
+                        <span>{t('filter.hidden')}</span>
+                        <span className="sh-tab-count">{hiddenCount}</span>
+                      </button>
+                    )}
+                  </nav>
+                )}
+
+                {/* Devices */}
+                {displayDevices.length === 0 ? (
+                  <div className="sh-empty">
+                    <div className="sh-empty-icon">
+                      <SvgHome size={24} />
+                    </div>
+                    <h3 className="sh-empty-title">
+                      {t('actions.noDevice')}
+                    </h3>
+                    <p className="sh-empty-desc">
+                      {t('filter.selectOther')}
+                    </p>
                   </div>
-                  <h3 className="sh-empty-title">
-                    {t('actions.noDevice')}
-                  </h3>
-                  <p className="sh-empty-desc">
-                    {t('filter.selectOther')}
-                  </p>
-                </div>
-              ) : (
-                <div className="sh-grid">
-                  {filteredDevices.map((device) => {
-                    if (device.domain === 'sun' || device.domain === 'weather') {
-                      return null
-                    }
-
-                    const domainLabel = DOMAIN_KEYS[device.domain] ? t(DOMAIN_KEYS[device.domain]) : (device.type || device.domain)
-                    const dynamicSvgIcon = getDynamicSvgIcon(device, 18)
-                    const formatted = formatEntityValue(device.state.value, device.state.unit, device.attributes.deviceClass as string || device.state.deviceClass)
-                    const formattedPrimary = formatted.primary.startsWith('device.') ? t(formatted.primary) : formatted.primary
-                    const roomOrDomainSub = device.room ? `${device.room} • ${domainLabel}` : domainLabel
-
-                    const deviceError = deviceErrorMessage(device.id)
-                    return (
-                      <div
-                        key={device.id}
-                        role="button"
-                        tabIndex={isConnected ? 0 : -1}
-                        aria-label={`${device.name}, ${roomOrDomainSub}`}
-                        className={`sh-card ${device.state.on ? 'on' : ''} ${device.domain}`}
-                        onClick={() => openDeviceCardControl(device)}
-                        onKeyDown={(e) => {
+                ) : (
+                  <>
+                    {(() => {
+                      const openCardProps = (device: Device, subtitle: string) => ({
+                        role: 'button' as const,
+                        tabIndex: isConnected ? 0 : -1,
+                        'aria-label': `${device.name}, ${subtitle}`,
+                        onClick: () => openDeviceCardControl(device),
+                        onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => {
                           if (e.target !== e.currentTarget) return
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault()
@@ -1497,156 +1602,291 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                             const rect = e.currentTarget.getBoundingClientRect()
                             setDeviceMenu({ x: rect.left + 16, y: rect.top + 16, device })
                           }
-                        }}
-                        onContextMenu={(e) => {
+                        },
+                        onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => {
                           e.preventDefault()
                           e.stopPropagation()
                           setDeviceMenu({ x: e.clientX, y: e.clientY, device })
-                        }}
-                      >
-                        <div className="sh-card-header">
-                          <div className="sh-icon">{dynamicSvgIcon}</div>
-                          {CONTROLLABLE_DOMAINS.includes(device.domain) && (
-                            <button
-                              type="button"
-                              role="switch"
-                              disabled={!isConnected}
-                              aria-checked={Boolean(device.state.on)}
-                              aria-busy={pendingDeviceIds.has(device.id)}
-                              aria-label={`${device.name}: ${device.state.on ? t('device.on') : t('device.off')}`}
-                              className={`sh-toggle ${device.state.on ? 'sh-toggle--checked' : ''} ${pendingDeviceIds.has(device.id) ? 'sh-toggle--pending' : ''}`}
-                              onMouseDown={(e) => e.stopPropagation()}
-                              onPointerDown={(e) => e.stopPropagation()}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                e.preventDefault()
-                                void toggleDevice(device)
-                              }}
-                              style={pendingDeviceIds.has(device.id) ? { opacity: 0.7 } : undefined}
-                            >
-                              <span className="sh-slider" />
-                            </button>
-                          )}
-                        </div>
-                        <div className="sh-body">
-                          <h3 className="sh-name">{device.name}</h3>
-                          <p className="sh-sub">{roomOrDomainSub}</p>
-                          {deviceError && <p className="sh-card-error" role="alert">{deviceError}</p>}
-                          {device.domain === 'light' && (device.state.brightness != null || !Array.isArray(device.attributes?.supported_color_modes) || device.attributes.supported_color_modes.some((m: any) => m !== 'onoff')) && (() => {
-                            const brightnessPct = device.state.brightness ?? 100
-                            return (
-                              <>
-                                <div className={`sh-bar-label ${device.state.on ? 'is-on' : ''}`}>
-                                  <span>{t('control.brightness')}</span><span>{brightnessPct}%</span>
-                                </div>
-                                <div
-                                  className={`sh-bar ${!device.state.on ? 'sh-bar--off' : ''}`}
-                                  role="slider"
-                                  tabIndex={isConnected ? 0 : -1}
-                                  aria-label={`${device.name}: ${t('control.brightness')}`}
-                                  aria-valuemin={0}
-                                  aria-valuemax={100}
-                                  aria-valuenow={brightnessPct}
-                                  aria-valuetext={`${brightnessPct}%`}
-                                  aria-disabled={!isConnected || undefined}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    if (!isConnected) return
-                                    void setBrightness(device, brightnessPct > 50 ? 25 : 75)
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.target !== e.currentTarget) return
-                                    let next: number | null = null
-                                    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(100, brightnessPct + 5)
-                                    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, brightnessPct - 5)
-                                    else if (e.key === 'Home') next = 0
-                                    else if (e.key === 'End') next = 100
-                                    else if (e.key === 'Enter' || e.key === ' ') next = brightnessPct > 50 ? 25 : 75
-                                    if (next === null) return
-                                    e.preventDefault()
-                                    e.stopPropagation()
-                                    if (isConnected) void setBrightness(device, next)
-                                  }}
-                                >
-                                  <div
-                                    className={`sh-fill${device.state.on ? '' : ' sh-fill--off'}`}
-                                    style={{ width: `${brightnessPct}%` }}
-                                  />
-                                </div>
-                              </>
-                            )
-                          })()}
-                          {device.domain === 'climate' && (
-                            <div className="sh-temp">
-                              <button
-                                type="button"
-                                className="sh-temp-btn"
-                                disabled={!isConnected || pendingClimateIds.has(device.id)}
-                                aria-label={`${t('control.temperature')} -1`}
-                                onClick={(e) => { e.stopPropagation(); void adjustTemp(device, -1) }}
-                              >-</button>
-                              <span className="sh-temp-value">
-                                {device.state.targetTemperature || device.state.temperature || '--'}°C
-                              </span>
-                              <button
-                                type="button"
-                                className="sh-temp-btn"
-                                disabled={!isConnected || pendingClimateIds.has(device.id)}
-                                aria-label={`${t('control.temperature')} +1`}
-                                onClick={(e) => { e.stopPropagation(); void adjustTemp(device, 1) }}
-                              >+</button>
-                              {device.state.temperature != null && <span className="sh-temp-current">{t('device.current')}: {device.state.temperature}°</span>}
-                            </div>
-                          )}
-                          {device.domain === 'sensor' && (
-                            <div className="sh-sensor-value-wrap">
-                              <p className="sh-sensor-value">
-                                {formattedPrimary}
-                              </p>
-                              {formatted.secondary && (
-                                <p className="sh-sensor-secondary">
-                                  <SvgClock size={11} /> {formatted.secondary}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                          {device.domain === 'cover' && (
-                            <p className="sh-cover-state">
-                              {device.state.isOpen ? t('device.open') : t('device.closed')}{device.state.position != null ? ` (${device.state.position}%)` : ''}
-                            </p>
-                          )}
-                          {device.domain === 'lock' && (
-                            <p className={`sh-lock-state ${device.state.locked ? 'is-locked' : 'is-unlocked'}`}>
-                              {device.state.locked ? <><SvgLock size={13} /> {t('device.locked')}</> : <><SvgUnlock size={13} /> {t('device.unlocked')}</>}
-                            </p>
-                          )}
-                          {device.domain === 'media_player' && device.state.mediaTitle && (
-                            <p className="sh-media-title">
-                              <SvgPlay size={11} /> {device.state.mediaTitle}
-                            </p>
-                          )}
-                          {device.domain === 'binary_sensor' && (
-                            <p className={`sh-binary-state ${device.state.on ? 'is-on' : 'is-off'}`}>
-                              {device.state.on ? t('device.active') : t('device.inactive')}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
+                        }
+                      })
 
-              {/* SECONDARY WIDGETS SECTION BELOW DEVICES */}
-              <div className="sh-widgets-grid">
-                <LiveClockWidget activeDevicesCount={activeDevicesTotal} totalDevicesCount={devices.length} />
-                {sunDevice && <SunWidget device={sunDevice} />}
-                {weatherDevice && <WeatherWidget device={weatherDevice} />}
-              </div>
-                </>
-              )}
+                      const renderToggle = (device: Device) => (
+                        <button
+                          type="button"
+                          role="switch"
+                          disabled={!isConnected}
+                          aria-checked={Boolean(device.state.on)}
+                          aria-busy={pendingDeviceIds.has(device.id)}
+                          aria-label={`${device.name}: ${device.state.on ? t('device.on') : t('device.off')}`}
+                          className={`sh-toggle ${device.state.on ? 'sh-toggle--checked' : ''} ${pendingDeviceIds.has(device.id) ? 'sh-toggle--pending' : ''}`}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            void toggleDevice(device)
+                          }}
+                        >
+                          <span className="sh-slider" />
+                        </button>
+                      )
+
+                      return (
+                        <>
+                          {primaryDevices.length > 0 && (
+                            <section className="sh-section">
+                              <div className="sh-grid">
+                                {primaryDevices.map((device) => {
+                                  const domainLabel = DOMAIN_KEYS[device.domain] ? t(DOMAIN_KEYS[device.domain]) : (device.type || device.domain)
+                                  const dynamicSvgIcon = getDynamicSvgIcon(device, 18)
+                                  const roomOrDomainSub = device.room ? `${device.room} · ${domainLabel}` : domainLabel
+                                  const deviceError = deviceErrorMessage(device.id)
+
+                                  return (
+                                    <div
+                                      key={device.id}
+                                      {...openCardProps(device, roomOrDomainSub)}
+                                      className={`sh-card ${device.state.on ? 'on' : ''} ${device.domain}`}
+                                    >
+                                      <div className="sh-card-header">
+                                        <div className="sh-icon">{dynamicSvgIcon}</div>
+                                        {CONTROLLABLE_DOMAINS.includes(device.domain) && renderToggle(device)}
+                                      </div>
+
+                                      <div className="sh-body">
+                                        <h3 className="sh-name">{device.name}</h3>
+                                        <p className="sh-sub">{roomOrDomainSub}</p>
+                                        {deviceError && <p className="sh-card-error" role="alert">{deviceError}</p>}
+
+                                        {device.domain === 'light' && (device.state.brightness != null || !Array.isArray(device.attributes?.supported_color_modes) || device.attributes.supported_color_modes.some((m: any) => m !== 'onoff')) && (() => {
+                                          const brightnessPct = device.state.brightness ?? 100
+                                          return (
+                                            <div className="sh-bar-wrap">
+                                              <div className={`sh-bar-label ${device.state.on ? 'is-on' : ''}`}>
+                                                <span>{t('control.brightness')}</span>
+                                                <span className="sh-bar-value">{brightnessPct}%</span>
+                                              </div>
+                                              <div
+                                                className={`sh-bar ${!device.state.on ? 'sh-bar--off' : ''}`}
+                                                role="slider"
+                                                tabIndex={isConnected ? 0 : -1}
+                                                aria-label={`${device.name}: ${t('control.brightness')}`}
+                                                aria-valuemin={0}
+                                                aria-valuemax={100}
+                                                aria-valuenow={brightnessPct}
+                                                aria-valuetext={`${brightnessPct}%`}
+                                                aria-disabled={!isConnected || undefined}
+                                                onClick={(e) => e.stopPropagation()}
+                                                onPointerDown={(e) => {
+                                                  e.stopPropagation()
+                                                  if (!isConnected) return
+                                                  brightnessDraggingRef.current = device.id
+                                                  try {
+                                                    e.currentTarget.setPointerCapture(e.pointerId)
+                                                  } catch {
+                                                    // Ignore capture errors in non-pointer contexts.
+                                                  }
+                                                  scheduleBrightnessCommit(device, brightnessFromPointer(e))
+                                                }}
+                                                onPointerMove={(e) => {
+                                                  if (brightnessDraggingRef.current !== device.id || !isConnected) return
+                                                  e.stopPropagation()
+                                                  scheduleBrightnessCommit(device, brightnessFromPointer(e))
+                                                }}
+                                                onPointerUp={(e) => {
+                                                  if (brightnessDraggingRef.current !== device.id) return
+                                                  e.stopPropagation()
+                                                  brightnessDraggingRef.current = null
+                                                  try {
+                                                    e.currentTarget.releasePointerCapture(e.pointerId)
+                                                  } catch {
+                                                    // Ignore release errors.
+                                                  }
+                                                  scheduleBrightnessCommit(device, brightnessFromPointer(e), true)
+                                                }}
+                                                onPointerCancel={(e) => {
+                                                  if (brightnessDraggingRef.current !== device.id) return
+                                                  brightnessDraggingRef.current = null
+                                                  try {
+                                                    e.currentTarget.releasePointerCapture(e.pointerId)
+                                                  } catch {
+                                                    // Ignore release errors.
+                                                  }
+                                                }}
+                                                onKeyDown={(e) => {
+                                                  if (e.target !== e.currentTarget) return
+                                                  let next: number | null = null
+                                                  if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(100, brightnessPct + 5)
+                                                  else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(0, brightnessPct - 5)
+                                                  else if (e.key === 'Home') next = 1
+                                                  else if (e.key === 'End') next = 100
+                                                  else if (e.key === 'Enter' || e.key === ' ') next = brightnessPct > 50 ? 25 : 75
+                                                  if (next === null) return
+                                                  e.preventDefault()
+                                                  e.stopPropagation()
+                                                  if (isConnected) scheduleBrightnessCommit(device, next, true)
+                                                }}
+                                              >
+                                                <div className="sh-bar-track">
+                                                  <div
+                                                    className={`sh-fill${device.state.on ? '' : ' sh-fill--off'}`}
+                                                    style={{ width: `${brightnessPct}%` }}
+                                                  />
+                                                  <span
+                                                    className="sh-bar-thumb"
+                                                    style={{ left: `clamp(7px, ${brightnessPct}%, calc(100% - 7px))` }}
+                                                    aria-hidden="true"
+                                                  />
+                                                </div>
+                                              </div>
+                                            </div>
+                                          )
+                                        })()}
+
+                                        {device.domain === 'climate' && (
+                                          <div className="sh-temp">
+                                            <button
+                                              type="button"
+                                              className="sh-temp-btn"
+                                              disabled={!isConnected || pendingClimateIds.has(device.id)}
+                                              aria-label={`${t('control.temperature')} -1`}
+                                              onClick={(e) => { e.stopPropagation(); void adjustTemp(device, -1) }}
+                                            >−</button>
+                                            <span className="sh-temp-value">
+                                              {device.state.targetTemperature || device.state.temperature || '--'}°C
+                                            </span>
+                                            <button
+                                              type="button"
+                                              className="sh-temp-btn"
+                                              disabled={!isConnected || pendingClimateIds.has(device.id)}
+                                              aria-label={`${t('control.temperature')} +1`}
+                                              onClick={(e) => { e.stopPropagation(); void adjustTemp(device, 1) }}
+                                            >+</button>
+                                            {device.state.temperature != null && (
+                                              <span className="sh-temp-current">{t('device.current')}: {device.state.temperature}°</span>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {device.domain === 'cover' && (
+                                          <p className="sh-cover-state">
+                                            {device.state.isOpen ? t('device.open') : t('device.closed')}
+                                            {device.state.position != null ? ` · ${device.state.position}%` : ''}
+                                          </p>
+                                        )}
+
+                                        {device.domain === 'lock' && (
+                                          <p className={`sh-lock-state ${device.state.locked ? 'is-locked' : 'is-unlocked'}`}>
+                                            {device.state.locked ? <><SvgLock size={13} /> {t('device.locked')}</> : <><SvgUnlock size={13} /> {t('device.unlocked')}</>}
+                                          </p>
+                                        )}
+
+                                        {device.domain === 'media_player' && device.state.mediaTitle && (
+                                          <p className="sh-media-title">
+                                            <SvgPlay size={11} /> {device.state.mediaTitle}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </section>
+                          )}
+
+                          {compactDevices.length > 0 && (
+                            <section className="sh-section">
+                              <div className="sh-grid sh-grid--compact">
+                                {compactDevices.map((device) => {
+                                  const domainLabel = DOMAIN_KEYS[device.domain] ? t(DOMAIN_KEYS[device.domain]) : (device.type || device.domain)
+                                  const dynamicSvgIcon = getDynamicSvgIcon(device, 17)
+                                  const roomOrDomainSub = device.room ? `${device.room} · ${domainLabel}` : domainLabel
+                                  const deviceError = deviceErrorMessage(device.id)
+
+                                  return (
+                                    <div
+                                      key={device.id}
+                                      {...openCardProps(device, roomOrDomainSub)}
+                                      className={`sh-card sh-card--compact ${device.state.on ? 'on' : ''} ${device.domain}`}
+                                    >
+                                      <div className="sh-icon">{dynamicSvgIcon}</div>
+                                      <div className="sh-compact-meta">
+                                        <h3 className="sh-name">{device.name}</h3>
+                                        <p className="sh-sub">{roomOrDomainSub}</p>
+                                        {deviceError && <p className="sh-card-error" role="alert">{deviceError}</p>}
+                                      </div>
+                                      {CONTROLLABLE_DOMAINS.includes(device.domain) && renderToggle(device)}
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </section>
+                          )}
+
+                          {sensorDevices.length > 0 && (
+                            <section className="sh-section">
+                              <div className="sh-grid sh-grid--sensors">
+                                {sensorDevices.map((device) => {
+                                  const domainLabel = DOMAIN_KEYS[device.domain] ? t(DOMAIN_KEYS[device.domain]) : (device.type || device.domain)
+                                  const dynamicSvgIcon = getDynamicSvgIcon(device, 16)
+                                  const formatted = formatEntityValue(
+                                    device.state.value,
+                                    device.state.unit,
+                                    (device.attributes.deviceClass as string) || device.state.deviceClass
+                                  )
+                                  const formattedPrimary = formatted.primary.startsWith('device.') ? t(formatted.primary) : formatted.primary
+                                  const roomOrDomainSub = device.room ? `${device.room} · ${domainLabel}` : domainLabel
+
+                                  return (
+                                    <div
+                                      key={device.id}
+                                      {...openCardProps(device, roomOrDomainSub)}
+                                      className={`sh-card sh-card--sensor ${device.domain}`}
+                                    >
+                                      <div className="sh-card-header">
+                                        <div className="sh-icon">{dynamicSvgIcon}</div>
+                                      </div>
+                                      <div className="sh-body">
+                                        <h3 className="sh-name">{device.name}</h3>
+                                        <p className="sh-sub">{roomOrDomainSub}</p>
+                                        {device.domain === 'sensor' && (
+                                          <div className="sh-sensor-value-wrap">
+                                            <p className="sh-sensor-value">{formattedPrimary}</p>
+                                            {formatted.secondary && (
+                                              <p className="sh-sensor-secondary">
+                                                <SvgClock size={11} /> {formatted.secondary}
+                                              </p>
+                                            )}
+                                          </div>
+                                        )}
+                                        {device.domain === 'binary_sensor' && (
+                                          <p className={`sh-binary-state ${device.state.on ? 'is-on' : 'is-off'}`}>
+                                            {device.state.on ? t('device.active') : t('device.inactive')}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            </section>
+                          )}
+                        </>
+                      )
+                    })()}
+                  </>
+                )}
+
+                {/* Ambient Editorial Trio */}
+                <div className="sh-widgets-grid">
+                  <LiveClockWidget activeDevicesCount={activeDevicesTotal} totalDevicesCount={devices.length} />
+                  {sunDevice && <SunWidget device={sunDevice} />}
+                  {weatherDevice && <WeatherWidget device={weatherDevice} />}
+                </div>
+              </>
+            )}
           </div>
-        </>
+        </div>
       )}
 
       {selectedDevice && (
@@ -1692,6 +1932,13 @@ export function SmartHomePageInner(props?: { isActive?: boolean } & Record<strin
                   console.warn('[SmartHome] clipboard_copy_failed', err)
                 }
               }
+            },
+            {
+              id: 'toggle-hidden',
+              label: hiddenIds.has(deviceMenu.device.id)
+                ? t('contextMenu.showOnHome')
+                : t('contextMenu.hideFromHome'),
+              onClick: () => toggleHiddenDevice(deviceMenu.device.id)
             },
             {
               id: 'copy-id',

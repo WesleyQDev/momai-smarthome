@@ -48,6 +48,8 @@ export interface EntityAttributes {
   unitOfMeasurement?: string
   haIcon?: string
   source_list?: string[]
+  entityCategory?: string | null
+  hiddenBy?: string | null
   relatedEntities?: Device[]
   [key: string]: unknown
 }

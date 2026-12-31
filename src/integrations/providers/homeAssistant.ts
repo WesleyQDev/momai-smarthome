@@ -238,6 +238,8 @@ class HomeAssistantProvider extends BaseProvider {
     // The REST /api/states payload does not carry area information, so this
     // map is the only way to know each device's room.
     this._areaByEntity = new Map()
+    // entity_id -> { entityCategory, hiddenBy } from HA entity registry.
+    this._entityMetaByEntity = new Map()
     this._areasAttempted = false
     // Pending WebSocket request/response calls (registry lookups + subscribe).
     this._wsPending = new Map()
@@ -311,13 +313,21 @@ class HomeAssistantProvider extends BaseProvider {
           .map((d) => [d.id, d.area_id || null])
       )
       const next = new Map()
+      const nextMeta = new Map()
       for (const entry of Array.isArray(entities) ? entities : []) {
         if (!entry || !entry.entity_id) continue
         const areaId = entry.area_id || (entry.device_id ? deviceAreaById.get(entry.device_id) : null)
         const name = areaId ? areaNameById.get(areaId) : null
         if (name) next.set(entry.entity_id, name)
+        if (entry.entity_category || entry.hidden_by) {
+          nextMeta.set(entry.entity_id, {
+            entityCategory: entry.entity_category || null,
+            hiddenBy: entry.hidden_by || null
+          })
+        }
       }
       this._areaByEntity = next
+      this._entityMetaByEntity = nextMeta
       this._areasAttempted = true
     } catch (err) {
       // Registry unavailable: keep whatever was resolved before, retry on the
@@ -749,15 +759,18 @@ class HomeAssistantProvider extends BaseProvider {
       this._stopRestPolling()
       this._noSourceEntities.clear()
       this._sendWsSubscribe(sourceWs || this.ws)
-      // Room names come from the registries, not from /api/states.
+      // Room names and entity metadata come from the registries, not /api/states.
+      // Load them before reconciling so config/hidden entities are tagged right away.
       this._areasAttempted = false
-      this._loadAreaRegistry().catch((err) => {
-        this._warnThrottled('area_registry', '[HAProvider] Falha ao carregar registros:', err?.message || err)
-      })
-      // Reconcile state after (re)connect so external changes are not stale.
-      this._reconcileFromRest().catch((err) => {
-        this._warnThrottled('ws_reconcile', '[HAProvider] Falha ao reconciliar dispositivos:', err?.message || err)
-      })
+      this._loadAreaRegistry()
+        .catch((err) => {
+          this._warnThrottled('area_registry', '[HAProvider] Falha ao carregar registros:', err?.message || err)
+        })
+        .finally(() => {
+          this._reconcileFromRest().catch((err) => {
+            this._warnThrottled('ws_reconcile', '[HAProvider] Falha ao reconciliar dispositivos:', err?.message || err)
+          })
+        })
       return
     }
 
@@ -1120,6 +1133,7 @@ class HomeAssistantProvider extends BaseProvider {
     this.cachedDevices.clear()
     this._noSourceEntities.clear()
     this._areaByEntity.clear()
+    this._entityMetaByEntity.clear()
     this._areasAttempted = false
     return { success: true, message: 'Desconectado do Home Assistant' }
   }
@@ -2376,6 +2390,7 @@ class HomeAssistantProvider extends BaseProvider {
 
     const isOn = mapDomainOn(domain, rawState)
 
+    const entityMeta = this._entityMetaByEntity?.get(entityId) || null
     const normalized: any = {
       id: entityId,
       name: attrs.friendly_name || entityId,
@@ -2394,6 +2409,8 @@ class HomeAssistantProvider extends BaseProvider {
         deviceClass: attrs.device_class || null,
         unitOfMeasurement: attrs.unit_of_measurement || null,
         haIcon: attrs.icon || null,
+        entityCategory: entityMeta?.entityCategory || null,
+        hiddenBy: entityMeta?.hiddenBy || null,
         supported: Array.isArray(domainInfo.services) ? domainInfo.services.slice() : []
       }
     }

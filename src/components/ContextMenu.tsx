@@ -121,7 +121,7 @@ export default function ContextMenu({
       ref={menuRef}
       role="menu"
       aria-orientation="vertical"
-      className={`fixed z-[9999] bg-card/95 backdrop-blur-md border border-border/80 rounded-lg shadow-xl p-1 select-none animate-in fade-in zoom-in-95 duration-100 ${className}`}
+      className={`fixed z-[9999] bg-card/95 backdrop-blur-md rounded-xl shadow-2xl p-1.5 select-none animate-in fade-in zoom-in-95 duration-100 ${className}`}
       style={{
         top: `${pos.top}px`,
         left: `${pos.left}px`,
@@ -169,7 +169,7 @@ export default function ContextMenu({
               }}
               className={`flex items-center justify-between gap-3 px-3 py-1.5 text-xs rounded-md transition-colors cursor-pointer text-left w-full group focus:outline-none focus:bg-input/80 ${
                 item.danger
-                  ? 'text-red-500 hover:bg-red-500/10 hover:text-red-400 focus:text-red-400'
+                  ? 'text-error hover:bg-error/10 focus:bg-error/10'
                   : 'text-text hover:bg-input/80 hover:text-accent focus:text-accent'
               }`}
             >

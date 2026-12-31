@@ -547,6 +547,29 @@ async function testDeviceManagerAndConnector() {
   check('ensureConnected faz single-flight no boot frio', initCalls === 1 && r1 && r2)
   await sf.ensureConnected()
   check('ensureConnected libera single-flight após concluir', initCalls === 2)
+
+  // Entity registry metadata: entity_category and hidden_by propagate to normalized devices
+  const metaProvider = new HomeAssistantProvider({ url: 'http://ha.local:8123', token: 'tok' })
+  metaProvider.wsConnected = true
+  metaProvider._wsRequest = async (type) => {
+    if (type === 'config/area_registry/list') return [{ area_id: 'sala', name: 'Sala de estar' }]
+    if (type === 'config/device_registry/list') return []
+    if (type === 'config/entity_registry/list') {
+      return [
+        { entity_id: 'switch.stowed', entity_category: 'config', hidden_by: null },
+        { entity_id: 'switch.hidden_plug', entity_category: null, hidden_by: 'user' },
+        { entity_id: 'light.sala', area_id: 'sala', entity_category: null, hidden_by: null }
+      ]
+    }
+    return []
+  }
+  await metaProvider._loadAreaRegistry()
+  const stowed = metaProvider._normalizeEntity({ entity_id: 'switch.stowed', state: 'off', attributes: { friendly_name: 'Stowed' } })
+  const hiddenPlug = metaProvider._normalizeEntity({ entity_id: 'switch.hidden_plug', state: 'off', attributes: { friendly_name: 'Hidden' } })
+  const salaLight = metaProvider._normalizeEntity({ entity_id: 'light.sala', state: 'on', attributes: { friendly_name: 'Luz Sala' } })
+  check('entity_category config é propagado em attributes', stowed.attributes.entityCategory === 'config' && stowed.attributes.hiddenBy === null)
+  check('hidden_by é propagado em attributes', hiddenPlug.attributes.hiddenBy === 'user' && hiddenPlug.attributes.entityCategory === null)
+  check('entidade normal mantém entityCategory/hiddenBy nulos e room preenchido', salaLight.room === 'Sala de estar' && salaLight.attributes.entityCategory === null && salaLight.attributes.hiddenBy === null)
 }
 
 async function main() {

@@ -1,7 +1,7 @@
 {
   "id": "momai-smarthome",
   "name": "MomAI Smart Home",
-  "version": "1.7.2",
+  "version": "1.7.3",
   "category": "utility",
   "tags": [
     "smart home",
@@ -176,7 +176,8 @@
   "background": true,
   "backgroundScript": "dist/runtime.js",
   "permissions": [
-    "network"
+    "network",
+    "clipboard"
   ],
   "sdkVersion": 1,
   "momai_compat": ">=1.18.0",
